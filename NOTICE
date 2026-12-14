@@ -1,0 +1,20 @@
+Securebox
+Copyright 2026 Securebox contributors
+
+Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+Third-party attribution
+-----------------------
+
+Securebox's rule taxonomy, severity model and SARIF reporting were informed by the public
+documentation of NVIDIA SkillSpector (https://github.com/nvidia/skillspector), which is
+licensed under the Apache License, Version 2.0.
+
+No SkillSpector source code, in whole or in part, is included in this repository. No files
+from that project were copied, modified or redistributed here. The reference was limited to
+publicly documented concepts; all implementation in this repository is original work.
+
+The Apache 2.0 license of the upstream reference is compatible with this project's Apache 2.0
+license. If code from an Apache 2.0 project is incorporated in the future, its NOTICE and
+attribution requirements must be preserved here, and any NOTICE file from that project must
+be carried forward.

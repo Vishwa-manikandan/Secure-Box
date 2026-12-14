@@ -1,0 +1,34 @@
+services:
+  api:
+    build:
+      context: .
+      dockerfile: infra/docker/backend.Dockerfile
+    environment:
+      SECUREBOX_ENVIRONMENT: development
+      SECUREBOX_DATABASE_URL: sqlite+pysqlite:////data/securebox.db
+      SECUREBOX_SCAN_ROOTS: /workspace
+      SECUREBOX_CORS_ORIGINS: http://localhost:3000
+      SECUREBOX_LOG_LEVEL: INFO
+    volumes:
+      - securebox-data:/data
+      # Read-only: the scanner can read repositories but never write to them.
+      - ${SECUREBOX_SCAN_PATH:-.}:/workspace:ro
+    ports:
+      - "8000:8000"
+    restart: unless-stopped
+
+  web:
+    build:
+      context: .
+      dockerfile: infra/docker/frontend.Dockerfile
+    environment:
+      SECUREBOX_API_URL: http://api:8000
+    ports:
+      - "3000:3000"
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  securebox-data:
