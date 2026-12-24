@@ -10,16 +10,18 @@ from uuid import uuid4
 
 from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, defer, lazyload
 
 from app.core.config import Settings
 from app.core.errors import (
     DuplicateScanError,
+    LocalScanDisabledError,
     ScanNotCancellableError,
     ScanNotFoundError,
+    ScanTargetError,
 )
-from app.core.paths import resolve_scan_target, scan_target_key
-from app.db.models import ActiveScan, Scan, utcnow
+from app.core.paths import is_within, resolve_scan_target, scan_target_key
+from app.db.models import ActiveScan, Project, Scan, utcnow
 from app.db.models import Finding as FindingModel
 from app.scanners.types import ScanOptions, Severity
 
@@ -57,10 +59,31 @@ def severity_counts(findings: list[FindingModel]) -> dict[str, int]:
     return counts
 
 
+def resolve_local_target(target: str, settings: Settings) -> Path:
+    """Resolve a path on the server, never inside another user's stored code."""
+    if not settings.local_scan_enabled:
+        raise LocalScanDisabledError(
+            "Scanning folders on the server is turned off. Import a repository or upload a ZIP."
+        )
+    resolved = resolve_scan_target(target, settings.resolved_scan_roots)
+    managed = (settings.resolved_projects_root, settings.resolved_workspace_root)
+    if any(is_within(resolved, root) for root in managed):
+        raise ScanTargetError("Target is outside the configured scan roots.")
+    return resolved
+
+
 class ScanService:
+    """Scans of one user. Rows of other users behave as if they do not exist."""
+
     def __init__(
-        self, session: Session, settings: Settings, runner: ScanRunnerProtocol | None = None
+        self,
+        session: Session,
+        settings: Settings,
+        runner: ScanRunnerProtocol | None = None,
+        *,
+        owner_id: int,
     ) -> None:
+        self.owner_id = owner_id
         self.session = session
         self.settings = settings
         self.runner = runner
@@ -74,7 +97,46 @@ class ScanService:
         commit_sha: str | None = None,
         branch: str | None = None,
     ) -> Scan:
-        resolved = resolve_scan_target(target, self.settings.resolved_scan_roots)
+        return self._create(
+            resolve_local_target(target, self.settings),
+            target=target.strip(),
+            label=label,
+            wait=wait,
+            commit_sha=commit_sha,
+            branch=branch,
+        )
+
+    def create_for_project(
+        self,
+        project: Project,
+        label: str | None = None,
+        *,
+        branch: str | None = None,
+    ) -> Scan:
+        """Scan the stored copy of a project this user owns."""
+        if project.owner_id != self.owner_id:
+            raise ScanNotFoundError("The project was not found.")
+        path = Path(project.repository_path)
+        return self._create(
+            path,
+            target=project.repository_path,
+            label=label or project.name,
+            commit_sha=project.last_commit_sha,
+            branch=branch,
+            project=project,
+        )
+
+    def _create(
+        self,
+        resolved: Path,
+        *,
+        target: str,
+        label: str | None,
+        wait: bool = False,
+        commit_sha: str | None = None,
+        branch: str | None = None,
+        project: Project | None = None,
+    ) -> Scan:
         if self.runner is None:
             raise RuntimeError("A scan runner is required to create a scan.")
 
@@ -84,9 +146,13 @@ class ScanService:
         created = utcnow()
         scan = Scan(
             id=str(uuid4()),
-            label=label.strip() if label and label.strip() else None,
-            target=target.strip(),
-            target_name=resolved.name or resolved.as_posix(),
+            owner_id=self.owner_id,
+            project_id=project.id if project is not None else None,
+            label=label.strip()[:200] if label and label.strip() else None,
+            target=target,
+            target_name=(
+                project.name if project is not None else resolved.name or resolved.as_posix()
+            ),
             status="queued",
             commit_sha=(commit_sha or "").strip()[:64] or None,
             branch=(branch or "").strip()[:255] or None,
@@ -108,7 +174,7 @@ class ScanService:
 
         logger.info(
             "scan.queued",
-            extra={"context": {"scan_id": scan.id, "target": scan.target, "wait": wait}},
+            extra={"context": {"scan_id": scan.id, "wait": wait}},
         )
         if wait:
             self.runner.run_now(scan.id, resolved)
@@ -119,7 +185,7 @@ class ScanService:
 
     def cancel(self, scan_id: str) -> Scan:
         scan = self.session.get(Scan, scan_id, populate_existing=True)
-        if scan is None:
+        if scan is None or scan.owner_id != self.owner_id:
             raise ScanNotFoundError(f"Scan {scan_id} was not found.")
         if scan.status in TERMINAL_STATUSES:
             raise ScanNotCancellableError(
@@ -147,14 +213,21 @@ class ScanService:
 
     def get(self, scan_id: str) -> Scan:
         scan = self.session.get(Scan, scan_id)
-        if scan is None:
+        if scan is None or scan.owner_id != self.owner_id:
             raise ScanNotFoundError(f"Scan {scan_id} was not found.")
         return scan
 
-    def history(self, limit: int, offset: int) -> tuple[list[Scan], int]:
-        total = self.session.scalar(select(func.count()).select_from(Scan)) or 0
+    def history(
+        self, limit: int, offset: int, *, project_id: int | None = None
+    ) -> tuple[list[Scan], int]:
+        filters = [Scan.owner_id == self.owner_id]
+        if project_id is not None:
+            filters.append(Scan.project_id == project_id)
+        total = self.session.scalar(select(func.count()).select_from(Scan).where(*filters)) or 0
         rows = self.session.scalars(
             select(Scan)
+            .where(*filters)
+            .options(lazyload(Scan.findings), defer(Scan.coverage))
             .order_by(Scan.created_at.desc(), Scan.id.desc())
             .limit(limit)
             .offset(offset)

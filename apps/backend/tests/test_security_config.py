@@ -153,7 +153,8 @@ def test_production_cookies_are_secure() -> None:
 @pytest.mark.parametrize(
     ("overrides", "message"),
     [
-        ({"auth_required": False}, "auth_required"),
+        ({"local_scan_enabled": True}, "local_scan_enabled"),
+        ({"remediation_test_command": ["pytest"]}, "remediation_test_command"),
         ({"cookie_secure": False}, "cookie_secure"),
         ({"app_origin": "http://securebox.example"}, "HTTPS"),
         ({"github_api_base": "http://api.github.com"}, "HTTPS"),
@@ -161,7 +162,6 @@ def test_production_cookies_are_secure() -> None:
         ({"refresh_token_ttl_seconds": 604_801}, "refresh_token_ttl_seconds"),
         ({"csrf_token_ttl_seconds": 604_801}, "csrf_token_ttl_seconds"),
         ({"password_min_length": 11}, "password_min_length"),
-        ({"github_enabled": True}, "GITHUB_CREDENTIALS_KEY"),
     ],
 )
 def test_production_rejects_unsafe_settings(overrides: dict[str, object], message: str) -> None:

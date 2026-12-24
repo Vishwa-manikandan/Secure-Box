@@ -1,7 +1,7 @@
 """Authentication session and refresh-token infrastructure.
 
-No routes or request dependencies are defined here. Stage 3 composes these
-helpers into login, refresh, and logout endpoints.
+No routes or request dependencies are defined here; ``app.api.routes.auth``
+composes these helpers into login, refresh and logout endpoints.
 
 Successful rotations are flushed for the caller to commit. Terminal rejection
 paths commit their revocations before raising so an endpoint rollback cannot

@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 
 from app.core.config import Settings
 from app.main import create_app
+from tests.conftest import SignedInClient
 
 
 def create_scan(client: TestClient, target: Path, label: str | None = None) -> dict[str, object]:
@@ -91,7 +92,7 @@ def test_single_file_scan(client: TestClient, sample_repo: Path) -> None:
 
 def test_file_limit_is_reported(make_settings: Callable[..., Settings], sample_repo: Path) -> None:
     settings = make_settings(max_files=1)
-    with TestClient(create_app(settings)) as limited:
+    with SignedInClient(create_app(settings)) as limited:
         body = create_scan(limited, sample_repo)
     assert body["coverage"]["truncated"] is True
     assert any("File limit" in note for note in body["coverage"]["notes"])

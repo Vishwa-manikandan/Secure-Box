@@ -80,6 +80,38 @@ class SessionRevokedError(AppError):
     code = "session_revoked"
 
 
+class EmailAlreadyRegisteredError(AppError):
+    status_code = 409
+    code = "email_already_registered"
+
+
+class RegistrationDisabledError(AppError):
+    status_code = 403
+    code = "registration_disabled"
+
+
+class TooManyAttemptsError(AppError):
+    status_code = 429
+    code = "too_many_attempts"
+
+
+class WeakPasswordError(AppError):
+    status_code = 422
+    code = "weak_password"
+
+
+class LocalScanDisabledError(AppError):
+    status_code = 403
+    code = "local_scan_disabled"
+
+
+class UploadError(AppError):
+    """The uploaded archive is invalid, unsafe or too large."""
+
+    status_code = 400
+    code = "upload_failed"
+
+
 class RemediationNotFoundError(AppError):
     status_code = 404
     code = "remediation_not_found"

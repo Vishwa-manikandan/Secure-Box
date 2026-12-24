@@ -11,6 +11,7 @@ from app.core.config import Settings
 from app.db.models import Finding, Scan
 from app.main import create_app
 from app.services.reports import validate_sarif_structure
+from tests.conftest import SignedInClient, adopt_scans
 
 RAW_AWS_KEY = "AKIAIOSFODNN7EXAMPLE"
 RAW_PASSWORD = "Zx9!kLm2#Qp7Rt4v"
@@ -179,7 +180,8 @@ def test_masking_is_idempotent_for_persisted_evidence(
             }
         ],
     )
-    with TestClient(create_app(settings)) as client:
+    with SignedInClient(create_app(settings)) as client:
+        adopt_scans(settings, client.user_id)
         first = client.get(f"/api/v1/scans/{scan_id}/report?format=json").json()
         second = client.get(f"/api/v1/scans/{scan_id}/report?format=json").json()
     assert first == second
@@ -212,7 +214,8 @@ def test_reports_do_not_trust_unmasked_database_evidence(
             }
         ],
     )
-    with TestClient(create_app(settings)) as client:
+    with SignedInClient(create_app(settings)) as client:
+        adopt_scans(settings, client.user_id)
         for fmt in ("json", "markdown", "sarif"):
             response = client.get(f"/api/v1/scans/{scan_id}/report", params={"format": fmt})
             assert response.status_code == 200, fmt
@@ -249,7 +252,8 @@ def test_failed_scan_report_is_accurate(make_settings: Callable[..., Settings]) 
         findings_count=0,
         findings=[],
     )
-    with TestClient(create_app(settings)) as client:
+    with SignedInClient(create_app(settings)) as client:
+        adopt_scans(settings, client.user_id)
         json_body = client.get(f"/api/v1/scans/{scan_id}/report?format=json").json()
         assert json_body["scan"]["status"] == "failed"
         assert json_body["summary"]["is_complete"] is False
@@ -280,7 +284,8 @@ def test_incomplete_scan_status_is_represented(make_settings: Callable[..., Sett
         },
         findings=[],
     )
-    with TestClient(create_app(settings)) as client:
+    with SignedInClient(create_app(settings)) as client:
+        adopt_scans(settings, client.user_id)
         json_body = client.get(f"/api/v1/scans/{scan_id}/report?format=json").json()
         assert json_body["scan"]["status"] == "partial"
         assert json_body["summary"]["is_complete"] is False

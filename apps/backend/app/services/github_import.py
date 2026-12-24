@@ -15,10 +15,10 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
-from uuid import uuid4
+from urllib.parse import quote
 
 import httpx
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings
@@ -26,12 +26,13 @@ from app.core.errors import (
     GitHubDisabledError,
     GitHubImportError,
     GitHubRepositoryNotFoundError,
+    InvalidTokenError,
     ProjectNotFoundError,
-    ProjectScanActiveError,
 )
-from app.core.paths import scan_target_key
-from app.db.models import ActiveScan, Project, Scan, User, utcnow
-from app.services.scans import TERMINAL_STATUSES, ScanService
+from app.core.security import decrypt_github_token
+from app.db.models import GitHubIntegration, Project, Scan, User, utcnow
+from app.services.project_storage import ensure_target_idle, replace_directory, user_root
+from app.services.scans import ScanService
 
 _NAME = re.compile(r"^[A-Za-z0-9_.-]+$")
 _TOP_LEVEL_STRIP = 1
@@ -97,15 +98,20 @@ class GitHubClient:
         self,
         settings: Settings,
         *,
+        user_token: str | None = None,
         transport: httpx.BaseTransport | None = None,
     ) -> None:
+        self.has_user_token = user_token is not None
         headers = {
             "Accept": "application/vnd.github+json",
             "X-GitHub-Api-Version": "2022-11-28",
             "User-Agent": "Securebox",
         }
-        if settings.github_token is not None:
-            headers["Authorization"] = f"Bearer {settings.github_token.get_secret_value()}"
+        token = user_token
+        if token is None and settings.github_token is not None:
+            token = settings.github_token.get_secret_value()
+        if token is not None:
+            headers["Authorization"] = f"Bearer {token}"
         self._client = httpx.Client(
             base_url=settings.github_api_base.rstrip("/"),
             headers=headers,
@@ -134,9 +140,14 @@ class GitHubClient:
                 raise GitHubRepositoryNotFoundError(
                     "The GitHub repository or branch was not found."
                 ) from exc
+            if status == 429 or exc.response.headers.get("x-ratelimit-remaining") == "0":
+                raise GitHubImportError(
+                    "GitHub's hourly request limit is used up. Try again later, or connect "
+                    "a GitHub token in Settings to get a higher limit."
+                ) from exc
             if status in {401, 403}:
                 raise GitHubImportError(
-                    "GitHub denied access. Check the configured token and its permissions."
+                    "GitHub denied access. Check the GitHub token in Settings and its permissions."
                 ) from exc
             raise GitHubImportError(f"GitHub returned HTTP {status}.") from exc
         except httpx.HTTPError as exc:
@@ -149,11 +160,21 @@ class GitHubClient:
             raise GitHubImportError("GitHub returned an invalid response.")
         return body
 
+    def viewer_login(self) -> str:
+        login = self._get_json("/user").get("login")
+        if not isinstance(login, str) or not login:
+            raise GitHubImportError("GitHub did not recognize this token.")
+        return login
+
     def repository(self, owner: str, repo: str) -> dict[str, Any]:
-        return self._get_json(f"/repos/{owner}/{repo}")
+        body = self._get_json(f"/repos/{owner}/{repo}")
+        if body.get("private") and not self.has_user_token:
+            # Reachable only through the operator's token. Do not reveal it.
+            raise GitHubRepositoryNotFoundError("The GitHub repository or branch was not found.")
+        return body
 
     def resolve_commit(self, owner: str, repo: str, ref: str) -> str:
-        body = self._get_json(f"/repos/{owner}/{repo}/commits/{ref}")
+        body = self._get_json(f"/repos/{owner}/{repo}/commits/{quote(ref, safe='/')}")
         sha = body.get("sha")
         if not isinstance(sha, str) or not sha:
             raise GitHubImportError("GitHub did not return a commit for this branch.")
@@ -167,7 +188,9 @@ class GitHubClient:
         max_bytes = self.settings.max_repository_bytes
         max_files = self.settings.max_repository_files
         try:
-            with self._client.stream("GET", f"/repos/{owner}/{repo}/tarball/{ref}") as response:
+            with self._client.stream(
+                "GET", f"/repos/{owner}/{repo}/tarball/{commit_sha}"
+            ) as response:
                 try:
                     response.raise_for_status()
                 except httpx.HTTPStatusError as exc:
@@ -267,11 +290,13 @@ class GitHubImportService:
         session: Session,
         settings: Settings,
         *,
+        owner_id: int,
         client: GitHubClient | None = None,
         scan_service: ScanService | None = None,
     ) -> None:
         self.session = session
         self.settings = settings
+        self.owner_id = owner_id
         self._client = client
         self._scan_service = scan_service
 
@@ -296,24 +321,22 @@ class GitHubImportService:
         owner, repo = parse_repository(repository)
         metadata = client.repository(owner, repo)
         default_branch = _optional_str(metadata.get("default_branch")) or "main"
-        branch = (ref or default_branch).strip()
-        if not branch or len(branch) > 255 or any(ch in branch for ch in "\r\n"):
-            raise GitHubImportError("The branch name is invalid.")
+        branch = _valid_ref(ref or default_branch)
         destination = self._repository_path(owner, repo)
-        self._ensure_target_idle(destination)
+        ensure_target_idle(self.session, destination)
         commit_sha = client.resolve_commit(owner, repo, branch)
 
-        self._ensure_target_idle(destination)
+        ensure_target_idle(self.session, destination)
         prepared, extracted_files, extracted_bytes = self._prepare_workspace(
             client, owner, repo, branch, commit_sha
         )
-        self._replace_directory(prepared, destination)
+        replace_directory(prepared, destination)
 
         now = utcnow()
         project = self._find_project(f"{owner}/{repo}")
         if project is None:
             project = Project(
-                owner=self._ensure_owner(),
+                owner_id=self.owner_id,
                 name=(name or repo).strip()[:255],
                 source_type="github",
                 repository_path=destination.as_posix(),
@@ -355,27 +378,25 @@ class GitHubImportService:
         scan: bool = True,
     ) -> tuple[Project, RepositorySnapshot, Scan | None]:
         project = self.session.get(Project, project_id)
-        if project is None:
+        if project is None or project.owner_id != self.owner_id:
             raise ProjectNotFoundError(f"Project {project_id} was not found.")
         if project.source_type != "github" or not project.external_id:
             raise GitHubImportError("Only imported GitHub projects can be synchronized.")
-        self._ensure_target_idle(self._repository_path_for(project), project_id=project.id)
+        ensure_target_idle(self.session, self._repository_path_for(project), project_id=project.id)
         client = self._require_client()
         owner, repo = parse_repository(project.external_id)
-        branch = (ref or project.default_branch or "main").strip()
-        if not branch or len(branch) > 255 or any(ch in branch for ch in "\r\n"):
-            raise GitHubImportError("The branch name is invalid.")
+        branch = _valid_ref(ref or project.default_branch or "main")
 
         try:
             metadata = client.repository(owner, repo)
             default_branch = _optional_str(metadata.get("default_branch")) or project.default_branch
             commit_sha = client.resolve_commit(owner, repo, branch)
             destination = self._repository_path(owner, repo)
-            self._ensure_target_idle(destination, project_id=project.id)
+            ensure_target_idle(self.session, destination, project_id=project.id)
             prepared, extracted_files, extracted_bytes = self._prepare_workspace(
                 client, owner, repo, branch, commit_sha
             )
-            self._replace_directory(prepared, destination)
+            replace_directory(prepared, destination)
         except Exception as exc:
             project.last_sync_error = _error_text(exc)
             self.session.commit()
@@ -418,8 +439,8 @@ class GitHubImportService:
         return prepared, snapshot.files, snapshot.bytes
 
     def _repository_path(self, owner: str, repo: str) -> Path:
-        root = self.settings.resolved_projects_root
-        destination = (root / owner.lower() / repo.lower()).resolve()
+        root = user_root(self.settings, self.owner_id)
+        destination = (root / "github" / owner.lower() / repo.lower()).resolve()
         if not destination.is_relative_to(root):
             raise GitHubImportError("The repository path is outside the projects directory.")
         return destination
@@ -429,63 +450,13 @@ class GitHubImportService:
         owner, repo = parse_repository(project.external_id or "")
         return self._repository_path(owner, repo)
 
-    def _ensure_target_idle(self, destination: Path, *, project_id: int | None = None) -> None:
-        """Refuse to move files while a scan of this target is queued or running."""
-        self.session.expire_all()
-        scan_id = self._active_scan_id(destination, project_id)
-        if scan_id is None:
-            return
-        raise ProjectScanActiveError(
-            "A scan of this project is queued or running. Wait for it to finish "
-            "or cancel it before importing or synchronizing.",
-            details={"scanId": scan_id},
-        )
-
-    def _active_scan_id(self, destination: Path, project_id: int | None) -> str | None:
-        lock = self.session.scalar(
-            select(ActiveScan).where(ActiveScan.target_key == scan_target_key(destination))
-        )
-        if lock is not None:
-            locked = self.session.get(Scan, lock.scan_id)
-            if locked is not None and locked.status not in TERMINAL_STATUSES:
-                return locked.id
-        if project_id is None:
-            return None
-        active = self.session.scalar(
-            select(Scan)
-            .where(Scan.project_id == project_id, Scan.status.not_in(TERMINAL_STATUSES))
-            .order_by(Scan.created_at.desc())
-        )
-        return active.id if active is not None else None
-
-    def _replace_directory(self, prepared: Path, destination: Path) -> None:
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        backup: Path | None = None
-        if destination.exists():
-            backup = destination.with_name(f"{destination.name}.old-{uuid4().hex}")
-            destination.rename(backup)
-        try:
-            (prepared / "repo").rename(destination)
-        except OSError:
-            if backup is not None and not destination.exists():
-                backup.rename(destination)
-            raise
-        finally:
-            shutil.rmtree(prepared, ignore_errors=True)
-        if backup is not None:
-            shutil.rmtree(backup, ignore_errors=True)
-
     def _find_project(self, full_name: str) -> Project | None:
-        return self.session.scalar(select(Project).where(Project.external_id == full_name))
-
-    def _ensure_owner(self) -> User:
-        owner = self.session.scalar(select(User).where(User.username == "local-owner"))
-        if owner is not None:
-            return owner
-        owner = User(username="local-owner", password_hash="!", is_active=False)
-        self.session.add(owner)
-        self.session.flush()
-        return owner
+        return self.session.scalar(
+            select(Project).where(
+                Project.owner_id == self.owner_id,
+                func.lower(Project.external_id) == full_name.lower(),
+            )
+        )
 
     def _start_scan(
         self, project: Project, snapshot: RepositorySnapshot, *, name: str | None = None
@@ -494,15 +465,37 @@ class GitHubImportService:
         if service is None:
             return None
         label = name.strip() if name and name.strip() else f"{snapshot.full_name} @ {snapshot.ref}"
-        scan = service.create(
-            project.repository_path,
-            label[:120],
-            commit_sha=snapshot.commit_sha,
-            branch=snapshot.ref,
+        return service.create_for_project(project, label[:120], branch=snapshot.ref)
+
+
+def _valid_ref(value: str) -> str:
+    ref = value.strip()
+    if (
+        not ref
+        or len(ref) > 255
+        or ".." in ref
+        or ref.startswith(("/", "-"))
+        or any(ch.isspace() or ord(ch) < 32 or ch in "~^:?*[\\" for ch in ref)
+    ):
+        raise GitHubImportError("The branch name is invalid.")
+    return ref
+
+
+def stored_github_token(session: Session, user: User, settings: Settings) -> str | None:
+    """Decrypt the user's own GitHub token, if one is connected and readable."""
+    if settings.github_credentials_key is None:
+        return None
+    row = session.scalar(
+        select(GitHubIntegration).where(
+            GitHubIntegration.owner_id == user.id, GitHubIntegration.status == "active"
         )
-        scan.project_id = project.id
-        self.session.commit()
-        return scan
+    )
+    if row is None:
+        return None
+    try:
+        return decrypt_github_token(row.encrypted_token, settings)
+    except InvalidTokenError:
+        return None
 
 
 def _optional_str(value: object) -> str | None:
@@ -520,4 +513,5 @@ __all__ = [
     "GitHubImportService",
     "RepositorySnapshot",
     "parse_repository",
+    "stored_github_token",
 ]

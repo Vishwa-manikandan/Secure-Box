@@ -47,10 +47,7 @@ def resolve_scan_target(target: str, allowed_roots: Sequence[Path]) -> Path:
         raise ScanTargetError("Scan target could not be resolved.") from exc
 
     if not any(is_within(resolved, root) for root in allowed_roots):
-        raise ScanTargetError(
-            "Target is outside the configured scan roots.",
-            details={"allowedRoots": [str(root) for root in allowed_roots]},
-        )
+        raise ScanTargetError("Target is outside the configured scan roots.")
 
     if not resolved.exists():
         raise ScanTargetError("Target does not exist.")

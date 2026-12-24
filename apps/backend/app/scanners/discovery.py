@@ -26,6 +26,7 @@ IGNORED_DIRECTORIES = frozenset(
         ".pytest_cache",
         ".ruff_cache",
         ".tox",
+        ".securebox",
         ".venv",
         "venv",
         "env",

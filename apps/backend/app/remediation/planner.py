@@ -1,20 +1,24 @@
 """Deterministic explanation and patch planning for one finding.
 
 Only rules with a safe, mechanical fix produce a patch. Secrets and personal
-data never do: their raw values must not be copied into a diff, and they need
-human review and rotation.
+data never do: they need human review and rotation. Raw values must not be
+copied into a diff either, so the diff context stops before any line that holds
+one, and a line that mixes a fixable pattern with a secret gets manual steps.
 """
 
 from __future__ import annotations
 
 import difflib
+import hashlib
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
 
 from app.db.models import Finding
+from app.scanners.confidential import scan_for_confidential
 from app.scanners.dependencies import ADVISORIES, normalize_package
 from app.scanners.rules import ALL_RULES
+from app.scanners.secrets import scan_for_secrets
 
 RULES_BY_ID = {rule.id: rule for rule in ALL_RULES}
 ADVISORY_BY_RULE = {advisory.rule.id: advisory for advisory in ADVISORIES}
@@ -24,10 +28,15 @@ LineFixer = Callable[[str], str | None]
 
 @dataclass(frozen=True, slots=True)
 class FileChange:
+    """One replaced line. The rest of the file is identified by digest only, so
+    storing a change never stores source code that may contain credentials."""
+
     path: str
-    original: str
-    updated: str
-    diff: str
+    line: int
+    before: str
+    after: str
+    digest: str
+    diff: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -79,16 +88,58 @@ IMPACT_BY_CATEGORY = {
 }
 
 
-def _diff(relative_path: str, original: str, updated: str) -> str:
-    return "".join(
-        difflib.unified_diff(
-            original.splitlines(keepends=True),
-            updated.splitlines(keepends=True),
-            fromfile=f"a/{relative_path}",
-            tofile=f"b/{relative_path}",
-            n=3,
+DIFF_CONTEXT = 3
+
+
+def text_digest(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8", errors="surrogateescape")).hexdigest()
+
+
+def _sensitive_lines(relative_path: str, text: str) -> set[int]:
+    findings = [*scan_for_secrets(relative_path, text), *scan_for_confidential(relative_path, text)]
+    return {
+        line
+        for finding in findings
+        for line in range(finding.line, (finding.end_line or finding.line) + 1)
+    }
+
+
+def _replace_line(finding: Finding, text: str, updated_line: str) -> FileChange | None:
+    lines = text.splitlines(keepends=True)
+    current = lines[finding.line - 1]
+    sensitive = _sensitive_lines(finding.path, text)
+    if finding.line in sensitive or not _is_unicode(current):
+        return None
+    nearest = min((abs(line - finding.line) for line in sensitive), default=DIFF_CONTEXT + 1)
+    updated = [*lines]
+    updated[finding.line - 1] = updated_line
+    diff = "".join(
+        line if line.endswith("\n") else f"{line}\n\\ No newline at end of file\n"
+        for line in difflib.unified_diff(
+            lines,
+            updated,
+            fromfile=f"a/{finding.path}",
+            tofile=f"b/{finding.path}",
+            n=min(DIFF_CONTEXT, nearest - 1),
         )
     )
+    return FileChange(
+        path=finding.path,
+        line=finding.line,
+        before=current,
+        after=updated_line,
+        digest=text_digest(text),
+        # Context lines in another encoding are shown with replacement marks.
+        diff=diff.encode("utf-8", errors="replace").decode("utf-8"),
+    )
+
+
+def _is_unicode(text: str) -> bool:
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
 
 
 def _line_change(finding: Finding, text: str) -> FileChange | None:
@@ -103,14 +154,7 @@ def _line_change(finding: Finding, text: str) -> FileChange | None:
     fixed = fixer(body)
     if fixed is None or fixed == body:
         return None
-    lines[finding.line - 1] = fixed + current[len(body) :]
-    updated = "".join(lines)
-    return FileChange(
-        path=finding.path,
-        original=text,
-        updated=updated,
-        diff=_diff(finding.path, text, updated),
-    )
+    return _replace_line(finding, text, fixed + current[len(body) :])
 
 
 def _dependency_change(finding: Finding, text: str) -> FileChange | None:
@@ -135,14 +179,7 @@ def _dependency_change(finding: Finding, text: str) -> FileChange | None:
     updated_line = pattern.sub(replacement, line)
     if updated_line == line:
         return None
-    lines[finding.line - 1] = updated_line
-    updated = "".join(lines)
-    return FileChange(
-        path=finding.path,
-        original=text,
-        updated=updated,
-        diff=_diff(finding.path, text, updated),
-    )
+    return _replace_line(finding, text, updated_line)
 
 
 def _explain(finding: Finding) -> tuple[str, str]:
@@ -189,7 +226,7 @@ def build_proposal(
     if ai_text is not None:
         explanation, impact = ai_text
     if change is None:
-        explanation = f"{explanation} No safe automatic patch exists for this rule."
+        explanation = f"{explanation} No safe automatic patch exists for this finding."
         impact = f"{impact} Manual review is required."
 
     return Proposal(

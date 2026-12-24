@@ -6,6 +6,7 @@ from app.schemas.project import (
     ProjectList,
     ProjectOut,
     ProjectSyncRequest,
+    ProjectUploadResult,
     RepositorySnapshotOut,
 )
 from app.schemas.remediation import (
@@ -39,6 +40,7 @@ __all__ = [
     "ProjectList",
     "ProjectOut",
     "ProjectSyncRequest",
+    "ProjectUploadResult",
     "RemediationList",
     "RemediationOut",
     "RemediationRequest",

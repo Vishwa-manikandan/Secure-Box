@@ -10,13 +10,12 @@ from uuid import uuid4
 import httpx
 import pytest
 from cryptography.fernet import Fernet
-from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings
 from app.core.errors import GitHubImportError, ProjectScanActiveError
 from app.core.paths import scan_target_key
-from app.db.models import ActiveScan, Project, Scan
+from app.db.models import ActiveScan, Project, Scan, User
 from app.db.session import Database
 from app.main import create_app
 from app.services.github_import import (
@@ -25,6 +24,7 @@ from app.services.github_import import (
     parse_repository,
 )
 from app.services.scans import ScanService
+from tests.conftest import SignedInClient
 
 
 class NullRunner:
@@ -36,6 +36,15 @@ class NullRunner:
 
     def request_cancel(self, scan_id: str) -> bool:
         return False
+
+
+def _owner(session: Session, name: str = "owner") -> int:
+    user = session.query(User).filter_by(username=name).one_or_none()
+    if user is None:
+        user = User(username=name, password_hash="!")
+        session.add(user)
+        session.commit()
+    return user.id
 
 
 def _tarball(files: dict[str, bytes], *, prefix: str = "owner-repo-abc123") -> bytes:
@@ -125,7 +134,9 @@ def test_import_writes_a_managed_copy(github_settings: Settings) -> None:
     database = Database(github_settings.database_url)
     database.create_all()
     with database.session() as session:
-        service = GitHubImportService(session, github_settings, client=client)
+        service = GitHubImportService(
+            session, github_settings, owner_id=_owner(session), client=client
+        )
         project, snapshot, scan = service.import_repository("owner/repo", scan=False)
 
         assert scan is None
@@ -153,7 +164,9 @@ def test_sync_replaces_the_managed_copy(github_settings: Settings) -> None:
     database = Database(github_settings.database_url)
     database.create_all()
     with database.session() as session:
-        service = GitHubImportService(session, github_settings, client=client)
+        service = GitHubImportService(
+            session, github_settings, owner_id=_owner(session), client=client
+        )
         project, _, _ = service.import_repository("owner/repo", scan=False)
         stored = Path(project.repository_path)
         assert (stored / "old.py").exists()
@@ -180,11 +193,13 @@ def test_import_starts_a_scan(github_settings: Settings) -> None:
     database = Database(github_settings.database_url)
     database.create_all()
     with database.session() as session:
+        owner_id = _owner(session)
         service = GitHubImportService(
             session,
             github_settings,
+            owner_id=owner_id,
             client=client,
-            scan_service=ScanService(session, github_settings, NullRunner()),
+            scan_service=ScanService(session, github_settings, NullRunner(), owner_id=owner_id),
         )
         project, _, scan = service.import_repository("owner/repo")
         assert scan is not None
@@ -204,7 +219,9 @@ def test_unsafe_archive_paths_are_rejected(github_settings: Settings) -> None:
     database = Database(github_settings.database_url)
     database.create_all()
     with database.session() as session:
-        service = GitHubImportService(session, github_settings, client=client)
+        service = GitHubImportService(
+            session, github_settings, owner_id=_owner(session), client=client
+        )
         with pytest.raises(GitHubImportError):
             service.import_repository("owner/repo", scan=False)
         assert session.query(Project).count() == 0
@@ -227,7 +244,9 @@ def test_archive_links_are_skipped(github_settings: Settings) -> None:
     database = Database(github_settings.database_url)
     database.create_all()
     with database.session() as session:
-        service = GitHubImportService(session, github_settings, client=client)
+        service = GitHubImportService(
+            session, github_settings, owner_id=_owner(session), client=client
+        )
         project, snapshot, _ = service.import_repository("owner/repo", scan=False)
         assert snapshot.files == 1
         assert not (Path(project.repository_path) / "link").exists()
@@ -243,7 +262,7 @@ def test_import_api_and_sync_round_trip(github_settings: Settings, tmp_path: Pat
     }
     app = create_app(github_settings)
     app.state.github_client = GitHubClient(github_settings, transport=_fake_transport(state))
-    with TestClient(app) as client:
+    with SignedInClient(app) as client:
         created = client.post(
             "/api/v1/projects/import",
             json={"repository": "https://github.com/owner/repo", "scan": False},
@@ -287,7 +306,7 @@ def test_import_token_is_sent_but_never_returned(
     }
     app = create_app(settings)
     app.state.github_client = GitHubClient(settings, transport=_fake_transport(state))
-    with TestClient(app) as client:
+    with SignedInClient(app) as client:
         created = client.post(
             "/api/v1/projects/import", json={"repository": "owner/repo", "scan": False}
         )
@@ -296,11 +315,9 @@ def test_import_token_is_sent_but_never_returned(
     assert state["last_auth"] == "Bearer ghp_thisIsASecretTokenValue1234567890"
 
 
-def test_import_is_disabled_by_default(
-    make_settings: Callable[..., Settings], tmp_path: Path
-) -> None:
-    settings = make_settings(projects_root=tmp_path / "projects")
-    with TestClient(create_app(settings)) as client:
+def test_import_can_be_disabled(make_settings: Callable[..., Settings], tmp_path: Path) -> None:
+    settings = make_settings(projects_root=tmp_path / "projects", github_enabled=False)
+    with SignedInClient(create_app(settings)) as client:
         response = client.post(
             "/api/v1/projects/import", json={"repository": "owner/repo", "scan": False}
         )
@@ -314,7 +331,9 @@ def test_unknown_repository_returns_404(github_settings: Settings) -> None:
     database = Database(github_settings.database_url)
     database.create_all()
     with database.session() as session:
-        service = GitHubImportService(session, github_settings, client=client)
+        service = GitHubImportService(
+            session, github_settings, owner_id=_owner(session), client=client
+        )
         from app.core.errors import GitHubRepositoryNotFoundError
 
         with pytest.raises(GitHubRepositoryNotFoundError):
@@ -356,7 +375,9 @@ def test_sync_is_blocked_while_a_scan_of_the_target_is_active(
     database = Database(github_settings.database_url)
     database.create_all()
     with database.session() as session:
-        service = GitHubImportService(session, github_settings, client=client)
+        service = GitHubImportService(
+            session, github_settings, owner_id=_owner(session), client=client
+        )
         project, _, _ = service.import_repository("owner/repo", scan=False)
         stored = Path(project.repository_path)
         scan_id = _seed_active_scan(session, stored)
@@ -386,7 +407,9 @@ def test_sync_is_blocked_by_a_running_scan_of_the_project(
     database = Database(github_settings.database_url)
     database.create_all()
     with database.session() as session:
-        service = GitHubImportService(session, github_settings, client=client)
+        service = GitHubImportService(
+            session, github_settings, owner_id=_owner(session), client=client
+        )
         project, _, _ = service.import_repository("owner/repo", scan=False)
         else_where = project.repository_path + "-other"
         scan_id = _seed_active_scan(
@@ -403,7 +426,7 @@ def test_import_is_blocked_while_a_scan_of_the_target_is_active(
     github_settings: Settings,
 ) -> None:
     root = github_settings.resolved_projects_root
-    destination = (root / "owner" / "repo").resolve()
+    destination = (root / "u1" / "github" / "owner" / "repo").resolve()
     destination.mkdir(parents=True)
     state = {
         "branch": "main",
@@ -415,7 +438,9 @@ def test_import_is_blocked_while_a_scan_of_the_target_is_active(
     database.create_all()
     with database.session() as session:
         scan_id = _seed_active_scan(session, destination)
-        service = GitHubImportService(session, github_settings, client=client)
+        service = GitHubImportService(
+            session, github_settings, owner_id=_owner(session), client=client
+        )
         with pytest.raises(ProjectScanActiveError) as excinfo:
             service.import_repository("owner/repo", scan=False)
         assert excinfo.value.details == {"scanId": scan_id}
@@ -433,7 +458,7 @@ def test_sync_api_returns_409_while_a_scan_is_active(
     }
     app = create_app(github_settings)
     app.state.github_client = GitHubClient(github_settings, transport=_fake_transport(state))
-    with TestClient(app) as client:
+    with SignedInClient(app) as client:
         created = client.post(
             "/api/v1/projects/import", json={"repository": "owner/repo", "scan": False}
         )
@@ -443,7 +468,9 @@ def test_sync_api_returns_409_while_a_scan_is_active(
 
         database = Database(github_settings.database_url)
         with database.session() as session:
-            scan_id = _seed_active_scan(session, Path(body["project"]["repository_path"]))
+            project = session.get(Project, project_id)
+            assert project is not None
+            scan_id = _seed_active_scan(session, Path(project.repository_path))
         database.dispose()
 
         blocked = client.post(f"/api/v1/projects/{project_id}/sync", json={"scan": False})

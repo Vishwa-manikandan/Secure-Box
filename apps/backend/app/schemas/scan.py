@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field
 
 
 class ScanRequest(BaseModel):
@@ -71,8 +71,9 @@ class ScanSummary(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: str
+    project_id: int | None = None
     label: str | None
-    target: str
+    target: str = Field(validation_alias=AliasChoices("display_target", "target"))
     target_name: str
     status: str
     commit_sha: str | None = None

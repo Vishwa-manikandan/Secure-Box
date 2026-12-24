@@ -8,7 +8,7 @@ from pathlib import Path
 
 from app.core.errors import RemediationError
 from app.core.paths import is_within
-from app.remediation.planner import FileChange
+from app.remediation.planner import FileChange, text_digest
 from app.scanners.discovery import IGNORED_DIRECTORIES
 
 
@@ -75,26 +75,53 @@ def resolve_in_workspace(repo: Path, relative_path: str) -> Path:
     return candidate
 
 
+def read_source(path: Path) -> str:
+    """Read text so that writing it back reproduces the same bytes."""
+    with path.open(encoding="utf-8", errors="surrogateescape", newline="") as handle:
+        return handle.read()
+
+
+def _backup_path(repo: Path, change: FileChange) -> Path:
+    return resolve_in_workspace(repo.parent / "original", change.path)
+
+
 def apply_changes(repo: Path, changes: tuple[FileChange, ...]) -> None:
-    """Write updated files, refusing to overwrite content that changed."""
+    """Write updated files, refusing to touch content that changed since the proposal."""
     for change in changes:
         target = resolve_in_workspace(repo, change.path)
         if not target.is_file():
             raise RemediationError(f"Patch target was not found: {change.path}")
-        current = target.read_text(encoding="utf-8", errors="replace")
-        if current != change.original:
+        text = read_source(target)
+        lines = text.splitlines(keepends=True)
+        if (
+            text_digest(text) != change.digest
+            or not 1 <= change.line <= len(lines)
+            or lines[change.line - 1] != change.before
+        ):
             raise RemediationError(f"File changed after the patch was proposed: {change.path}")
-        _write_atomic(target, change.updated)
+        backup = _backup_path(repo, change)
+        backup.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(target, backup)
+        lines[change.line - 1] = change.after
+        _write_atomic(target, "".join(lines))
 
 
 def restore_changes(repo: Path, changes: tuple[FileChange, ...]) -> None:
+    """Put back the exact original file kept next to the workspace copy."""
     for change in changes:
+        backup = _backup_path(repo, change)
+        if not backup.is_file():
+            continue
         target = resolve_in_workspace(repo, change.path)
         target.parent.mkdir(parents=True, exist_ok=True)
-        _write_atomic(target, change.original)
+        temporary = target.with_name(f".{target.name}.securebox-tmp")
+        shutil.copy2(backup, temporary)
+        os.replace(temporary, target)
 
 
 def _write_atomic(target: Path, content: str) -> None:
     temporary = target.with_name(f".{target.name}.securebox-tmp")
-    temporary.write_text(content, encoding="utf-8")
+    with temporary.open("w", encoding="utf-8", errors="surrogateescape", newline="") as handle:
+        handle.write(content)
+    shutil.copymode(target, temporary)
     os.replace(temporary, target)

@@ -9,15 +9,16 @@ from fastapi.testclient import TestClient
 from app.core.config import Settings
 from app.core.errors import RemediationError
 from app.main import create_app
-from app.remediation.planner import FileChange
+from app.remediation.planner import FileChange, text_digest
 from app.remediation.workspace import apply_changes, prepare_workspace
+from tests.conftest import SignedInClient
 
 
 def _scan_client(
     make_settings: Callable[..., Settings], tmp_path: Path
 ) -> tuple[TestClient, Settings]:
     settings = make_settings(workspace_root=tmp_path / "workspaces")
-    return TestClient(create_app(settings)), settings
+    return SignedInClient(create_app(settings)), settings
 
 
 def _repo(tmp_path: Path) -> Path:
@@ -72,7 +73,7 @@ def _propose(client: TestClient, scan: dict, finding: dict) -> dict:
 def test_propose_explains_and_generates_reviewable_diff(
     make_settings: Callable[..., Settings], tmp_path: Path
 ) -> None:
-    client, _ = _scan_client(make_settings, tmp_path)
+    client, _settings = _scan_client(make_settings, tmp_path)
     with client:
         scan = _scan(client, _repo(tmp_path))
         finding = _finding(scan, "SEC-PY-004")
@@ -99,7 +100,7 @@ def test_manual_only_finding_has_no_patch_and_cannot_be_approved(
     root = tmp_path / "manual"
     root.mkdir()
     (root / "app.py").write_text("eval(user_input)\n", encoding="utf-8")
-    client, _ = _scan_client(make_settings, tmp_path)
+    client, _settings = _scan_client(make_settings, tmp_path)
     with client:
         scan = _scan(client, root)
         body = _propose(client, scan, _finding(scan, "SEC-PY-001"))
@@ -120,7 +121,7 @@ def test_secret_finding_never_puts_raw_value_in_patch(
     (root / "config.py").write_text(
         "AWS_ACCESS_KEY_ID = 'AKIAIOSFODNN7EXAMPLE'\n", encoding="utf-8"
     )
-    client, _ = _scan_client(make_settings, tmp_path)
+    client, _settings = _scan_client(make_settings, tmp_path)
     with client:
         scan = _scan(client, root)
         body = _propose(client, scan, _finding(scan, "SECRET-AWS-ACCESS-KEY"))
@@ -133,7 +134,7 @@ def test_secret_finding_never_puts_raw_value_in_patch(
 def test_duplicate_proposal_is_rejected(
     make_settings: Callable[..., Settings], tmp_path: Path
 ) -> None:
-    client, _ = _scan_client(make_settings, tmp_path)
+    client, _settings = _scan_client(make_settings, tmp_path)
     with client:
         scan = _scan(client, _repo(tmp_path))
         finding = _finding(scan, "SEC-PY-004")
@@ -147,7 +148,7 @@ def test_duplicate_proposal_is_rejected(
 
 
 def test_apply_requires_approval(make_settings: Callable[..., Settings], tmp_path: Path) -> None:
-    client, _ = _scan_client(make_settings, tmp_path)
+    client, _settings = _scan_client(make_settings, tmp_path)
     with client:
         scan = _scan(client, _repo(tmp_path))
         body = _propose(client, scan, _finding(scan, "SEC-PY-004"))
@@ -160,7 +161,7 @@ def test_approved_patch_applies_in_workspace_and_verifies(
     make_settings: Callable[..., Settings], tmp_path: Path
 ) -> None:
     repo = _repo(tmp_path)
-    client, _ = _scan_client(make_settings, tmp_path)
+    client, settings = _scan_client(make_settings, tmp_path)
     with client:
         scan = _scan(client, repo)
         body = _propose(client, scan, _finding(scan, "SEC-PY-004"))
@@ -182,7 +183,7 @@ def test_approved_patch_applies_in_workspace_and_verifies(
     assert result["verification"]["rescannedFiles"] == ["app.py"]
     assert result["verification"]["testsRun"] is False
 
-    workspace = Path(result["workspace_path"])
+    workspace = settings.resolved_workspace_root / result["id"] / "repo"
     assert workspace.is_relative_to(tmp_path)
     patched = (workspace / "app.py").read_text(encoding="utf-8")
     assert "shell=False" in patched
@@ -193,13 +194,13 @@ def test_approved_patch_applies_in_workspace_and_verifies(
 def test_rollback_restores_original_file_content(
     make_settings: Callable[..., Settings], tmp_path: Path
 ) -> None:
-    client, _ = _scan_client(make_settings, tmp_path)
+    client, settings = _scan_client(make_settings, tmp_path)
     with client:
         scan = _scan(client, _repo(tmp_path))
         body = _propose(client, scan, _finding(scan, "SEC-PY-004"))
         client.post(f"/api/v1/remediations/{body['id']}/approve")
         applied = client.post(f"/api/v1/remediations/{body['id']}/apply").json()
-        workspace = Path(applied["workspace_path"])
+        workspace = settings.resolved_workspace_root / applied["id"] / "repo"
 
         rolled = client.post(f"/api/v1/remediations/{body['id']}/rollback")
         assert rolled.status_code == 200, rolled.text
@@ -216,7 +217,7 @@ def test_failed_rescan_restores_files_and_marks_rolled_back(
     make_settings: Callable[..., Settings], tmp_path: Path
 ) -> None:
     repo = _two_line_repo(tmp_path)
-    client, _ = _scan_client(make_settings, tmp_path)
+    client, settings = _scan_client(make_settings, tmp_path)
     with client:
         scan = _scan(client, repo)
         finding = _finding(scan, "SEC-PY-004", line=4)
@@ -228,7 +229,7 @@ def test_failed_rescan_restores_files_and_marks_rolled_back(
     assert result["error"]
     assert result["verification"]["passed"] is False
     assert result["verification"]["remainingFindings"]
-    workspace = Path(result["workspace_path"])
+    workspace = settings.resolved_workspace_root / result["id"] / "repo"
     text = (workspace / "app.py").read_text(encoding="utf-8")
     assert text.count("shell=True") == 2
 
@@ -240,7 +241,7 @@ def test_configured_test_command_runs_in_workspace(
         workspace_root=tmp_path / "workspaces",
         remediation_test_command=[sys.executable, "-c", "print('ok')"],
     )
-    with TestClient(create_app(settings)) as client:
+    with SignedInClient(create_app(settings)) as client:
         scan = _scan(client, _repo(tmp_path))
         body = _propose(client, scan, _finding(scan, "SEC-PY-004"))
         client.post(f"/api/v1/remediations/{body['id']}/approve")
@@ -259,7 +260,7 @@ def test_failing_test_command_triggers_rollback(
         workspace_root=tmp_path / "workspaces",
         remediation_test_command=[sys.executable, "-c", "raise SystemExit(3)"],
     )
-    with TestClient(create_app(settings)) as client:
+    with SignedInClient(create_app(settings)) as client:
         scan = _scan(client, _repo(tmp_path))
         body = _propose(client, scan, _finding(scan, "SEC-PY-004"))
         client.post(f"/api/v1/remediations/{body['id']}/approve")
@@ -272,7 +273,7 @@ def test_failing_test_command_triggers_rollback(
 def test_missing_scan_or_finding_returns_404(
     make_settings: Callable[..., Settings], tmp_path: Path
 ) -> None:
-    client, _ = _scan_client(make_settings, tmp_path)
+    client, _settings = _scan_client(make_settings, tmp_path)
     with client:
         missing_scan = client.post(
             "/api/v1/remediations", json={"scan_id": "nope", "fingerprint": "abc"}
@@ -290,7 +291,7 @@ def test_missing_scan_or_finding_returns_404(
 
 
 def test_history_filters_by_scan(make_settings: Callable[..., Settings], tmp_path: Path) -> None:
-    client, _ = _scan_client(make_settings, tmp_path)
+    client, _settings = _scan_client(make_settings, tmp_path)
     with client:
         scan = _scan(client, _repo(tmp_path))
         _propose(client, scan, _finding(scan, "SEC-PY-004"))
@@ -314,7 +315,7 @@ def test_workspace_rejects_path_escape_and_changed_content(tmp_path: Path) -> No
         max_bytes=10_000,
     )
 
-    escape = FileChange(path="../outside.py", original="", updated="x", diff="")
+    escape = FileChange("../outside.py", 1, "", "x", text_digest(""))
     try:
         apply_changes(repo, (escape,))
     except RemediationError:
@@ -322,7 +323,7 @@ def test_workspace_rejects_path_escape_and_changed_content(tmp_path: Path) -> No
     else:  # pragma: no cover - defensive
         raise AssertionError("path escape was not rejected")
 
-    changed = FileChange(path="app.py", original="x = 2\n", updated="x = 3\n", diff="")
+    changed = FileChange("app.py", 1, "x = 2\n", "x = 3\n", text_digest("x = 2\n"))
     try:
         apply_changes(repo, (changed,))
     except RemediationError:
@@ -330,3 +331,83 @@ def test_workspace_rejects_path_escape_and_changed_content(tmp_path: Path) -> No
     else:  # pragma: no cover - defensive
         raise AssertionError("stale content was not rejected")
     assert (repo / "app.py").read_text(encoding="utf-8") == "x = 1\n"
+
+
+def test_patch_context_never_shows_a_neighbouring_secret(
+    make_settings: Callable[..., Settings], tmp_path: Path
+) -> None:
+    root = tmp_path / "mixed"
+    root.mkdir()
+    (root / "app.py").write_text(
+        "import subprocess\n"
+        "AWS_ACCESS_KEY_ID = 'AKIAIOSFODNN7EXAMPLE'\n"
+        "subprocess.run(cmd, shell=True)\n"
+        "print('done')\n",
+        encoding="utf-8",
+    )
+    client, settings = _scan_client(make_settings, tmp_path)
+    with client:
+        scan = _scan(client, root)
+        body = _propose(client, scan, _finding(scan, "SEC-PY-004"))
+        assert body["patch"]
+        assert "shell=False" in body["patch"]
+        assert "AKIA" not in str(body)
+
+        client.post(f"/api/v1/remediations/{body['id']}/approve")
+        result = client.post(f"/api/v1/remediations/{body['id']}/apply").json()
+        assert result["status"] == "verified"
+
+    database_file = Path(settings.database_url.split("///", 1)[1])
+    assert b"AKIAIOSFODNN7EXAMPLE" not in database_file.read_bytes()
+
+
+def test_line_that_also_holds_a_secret_gets_manual_steps_only(
+    make_settings: Callable[..., Settings], tmp_path: Path
+) -> None:
+    root = tmp_path / "same-line"
+    root.mkdir()
+    (root / "app.py").write_text(
+        "requests.get(url, headers={'k': 'AKIAIOSFODNN7EXAMPLE'}, verify=False)\n",
+        encoding="utf-8",
+    )
+    client, _ = _scan_client(make_settings, tmp_path)
+    with client:
+        scan = _scan(client, root)
+        body = _propose(client, scan, _finding(scan, "SEC-PY-007"))
+    assert body["patch"] is None
+    assert body["manual_steps"]
+
+
+def test_windows_line_endings_survive_a_fix_and_rollback(
+    make_settings: Callable[..., Settings], tmp_path: Path
+) -> None:
+    root = tmp_path / "crlf"
+    root.mkdir()
+    original = b"import subprocess\r\nsubprocess.run(cmd, shell=True)\r\n# caf\xe9\r\n"
+    (root / "app.py").write_bytes(original)
+    client, settings = _scan_client(make_settings, tmp_path)
+    with client:
+        scan = _scan(client, root)
+        body = _propose(client, scan, _finding(scan, "SEC-PY-004"))
+        client.post(f"/api/v1/remediations/{body['id']}/approve")
+        assert client.post(f"/api/v1/remediations/{body['id']}/apply").json()["status"] == (
+            "verified"
+        )
+        copy = settings.resolved_workspace_root / body["id"] / "repo" / "app.py"
+        assert copy.read_bytes() == original.replace(b"shell=True", b"shell=False")
+        client.post(f"/api/v1/remediations/{body['id']}/rollback")
+        assert copy.read_bytes() == original
+
+
+def test_rolled_back_fix_can_be_proposed_again(
+    make_settings: Callable[..., Settings], tmp_path: Path
+) -> None:
+    client, _ = _scan_client(make_settings, tmp_path)
+    with client:
+        scan = _scan(client, _repo(tmp_path))
+        finding = _finding(scan, "SEC-PY-004")
+        body = _propose(client, scan, finding)
+        client.post(f"/api/v1/remediations/{body['id']}/approve")
+        client.post(f"/api/v1/remediations/{body['id']}/apply")
+        client.post(f"/api/v1/remediations/{body['id']}/rollback")
+        assert _propose(client, scan, finding)["id"] != body["id"]

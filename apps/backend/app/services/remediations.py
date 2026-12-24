@@ -21,16 +21,22 @@ from app.core.errors import (
     RemediationStateError,
 )
 from app.core.logging import redact_text
-from app.core.paths import resolve_scan_target
 from app.db.models import Finding as FindingModel
-from app.db.models import Remediation, Scan, utcnow
+from app.db.models import Project, Remediation, Scan, utcnow
 from app.remediation.ai import AIExplainer
 from app.remediation.planner import FileChange, build_proposal
-from app.remediation.workspace import apply_changes, prepare_workspace, restore_changes
+from app.remediation.workspace import (
+    apply_changes,
+    prepare_workspace,
+    read_source,
+    restore_changes,
+)
 from app.scanners.confidential import scan_file_sensitivity, scan_for_confidential
 from app.scanners.dependencies import scan_for_dependencies
 from app.scanners.patterns import scan_for_patterns
 from app.scanners.secrets import scan_for_secrets
+from app.services.project_storage import project_source
+from app.services.scans import resolve_local_target
 
 logger = logging.getLogger(__name__)
 
@@ -61,34 +67,56 @@ def _subprocess_env() -> dict[str, str]:
 
 
 class RemediationService:
-    def __init__(self, session: Session, settings: Settings) -> None:
+    def __init__(self, session: Session, settings: Settings, *, owner_id: int) -> None:
         self.session = session
         self.settings = settings
+        self.owner_id = owner_id
+
+    def _scan(self, scan_id: str) -> Scan:
+        scan = self.session.get(Scan, scan_id)
+        if scan is None or scan.owner_id != self.owner_id:
+            raise RemediationNotFoundError(f"Scan {scan_id} was not found.")
+        return scan
+
+    def _source(self, scan: Scan) -> Path:
+        """Folder or file this scan read, provided it is still the same version."""
+        if scan.project_id is None:
+            return resolve_local_target(scan.target, self.settings)
+        project = self.session.get(Project, scan.project_id)
+        if project is None:
+            raise RemediationError("The project of this scan was deleted.")
+        if project.last_commit_sha != scan.commit_sha:
+            raise RemediationError(
+                "The code changed after this scan. Open the newest scan to propose a fix."
+            )
+        return project_source(project, self.settings)
 
     # -- propose --------------------------------------------------------
 
     def propose(self, scan_id: str, fingerprint: str) -> Remediation:
-        scan = self.session.get(Scan, scan_id)
-        if scan is None:
-            raise RemediationNotFoundError(f"Scan {scan_id} was not found.")
+        scan = self._scan(scan_id)
         finding = self.session.scalar(
-            select(FindingModel).where(
+            select(FindingModel)
+            .where(
                 FindingModel.scan_id == scan_id,
                 FindingModel.fingerprint == fingerprint,
             )
+            .order_by(FindingModel.id)
+            .limit(1)
         )
         if finding is None:
             raise RemediationFindingNotFoundError(
                 "No finding with that fingerprint belongs to this scan."
             )
 
-        target = resolve_scan_target(scan.target, self.settings.resolved_scan_roots)
+        self._clear_finished(scan_id, fingerprint)
+        target = self._source(scan)
         file_path = target if target.is_file() else target / finding.path
         if not file_path.is_file():
             raise RemediationError("The affected file is no longer available.")
         if file_path.stat().st_size > self.settings.max_file_bytes:
             raise RemediationError("The affected file is larger than the scan limit.")
-        text = file_path.read_text(encoding="utf-8", errors="replace")
+        text = read_source(file_path)
 
         ai_text = AIExplainer(self.settings).explain(finding)
         proposal = build_proposal(finding, text, ai_text)
@@ -105,7 +133,13 @@ class RemediationService:
             patch=proposal.patch,
             manual_steps=list(proposal.manual_steps),
             files=[
-                {"path": change.path, "original": change.original, "updated": change.updated}
+                {
+                    "path": change.path,
+                    "line": change.line,
+                    "before": change.before,
+                    "after": change.after,
+                    "digest": change.digest,
+                }
                 for change in proposal.changes[:MAX_PATCH_FILES]
             ],
             generated_by="ai" if ai_text is not None else "rule-engine",
@@ -115,8 +149,10 @@ class RemediationService:
             self.session.commit()
         except IntegrityError as exc:
             self.session.rollback()
+            existing = self._for_finding(scan_id, fingerprint)
             raise DuplicateRemediationError(
-                "A remediation was already proposed for this finding."
+                "A remediation was already proposed for this finding.",
+                details={"remediationId": existing.id if existing is not None else None},
             ) from exc
         logger.info(
             "remediation.proposed",
@@ -129,6 +165,20 @@ class RemediationService:
             },
         )
         return record
+
+    def _for_finding(self, scan_id: str, fingerprint: str) -> Remediation | None:
+        return self.session.scalar(
+            select(Remediation).where(
+                Remediation.scan_id == scan_id, Remediation.fingerprint == fingerprint
+            )
+        )
+
+    def _clear_finished(self, scan_id: str, fingerprint: str) -> None:
+        """Allow a new proposal after an earlier one failed or was rolled back."""
+        previous = self._for_finding(scan_id, fingerprint)
+        if previous is not None and previous.status in {"failed", "rolled_back"}:
+            self.session.delete(previous)
+            self.session.flush()
 
     # -- approve --------------------------------------------------------
 
@@ -158,14 +208,12 @@ class RemediationService:
                 "Approval is required before a patch can be applied.",
                 details={"status": record.status},
             )
-        scan = self.session.get(Scan, record.scan_id)
-        if scan is None:
-            raise RemediationNotFoundError("The scan for this remediation was not found.")
+        scan = self._scan(record.scan_id)
         changes = self._changes(record)
         if not changes:
             raise RemediationStateError("This remediation has no patch to apply.")
 
-        target = resolve_scan_target(scan.target, self.settings.resolved_scan_roots)
+        target = self._source(scan)
         repo: Path | None = None
         try:
             repo = prepare_workspace(
@@ -316,15 +364,24 @@ class RemediationService:
 
     def get(self, remediation_id: str) -> Remediation:
         record = self.session.get(Remediation, remediation_id)
-        if record is None:
+        if record is None or record.scan.owner_id != self.owner_id:
             raise RemediationNotFoundError(f"Remediation {remediation_id} was not found.")
         return record
 
     def history(
         self, limit: int, offset: int, scan_id: str | None = None
     ) -> tuple[list[Remediation], int]:
-        count_query = select(func.count()).select_from(Remediation)
-        rows_query = select(Remediation)
+        count_query = (
+            select(func.count())
+            .select_from(Remediation)
+            .join(Scan, Scan.id == Remediation.scan_id)
+            .where(Scan.owner_id == self.owner_id)
+        )
+        rows_query = (
+            select(Remediation)
+            .join(Scan, Scan.id == Remediation.scan_id)
+            .where(Scan.owner_id == self.owner_id)
+        )
         if scan_id:
             count_query = count_query.where(Remediation.scan_id == scan_id)
             rows_query = rows_query.where(Remediation.scan_id == scan_id)
@@ -338,7 +395,7 @@ class RemediationService:
 
     def _locked(self, remediation_id: str) -> Remediation:
         record = self.session.get(Remediation, remediation_id, with_for_update=True)
-        if record is None:
+        if record is None or record.scan.owner_id != self.owner_id:
             raise RemediationNotFoundError(f"Remediation {remediation_id} was not found.")
         return record
 
@@ -347,9 +404,10 @@ class RemediationService:
         return tuple(
             FileChange(
                 path=str(item["path"]),
-                original=str(item["original"]),
-                updated=str(item["updated"]),
-                diff="",
+                line=int(item["line"]),
+                before=str(item["before"]),
+                after=str(item["after"]),
+                digest=str(item["digest"]),
             )
             for item in record.files or []
         )

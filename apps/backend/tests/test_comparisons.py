@@ -170,6 +170,7 @@ def test_incomplete_scan_cannot_be_compared(client: TestClient, tmp_path: Path) 
         from app.db.models import Scan
 
         row = Scan(
+            owner_id=1,
             id="failed-compare",
             target=str(root),
             target_name="repo",

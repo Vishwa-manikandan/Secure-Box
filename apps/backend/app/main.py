@@ -18,6 +18,7 @@ from app.core.config import Settings, get_settings
 from app.core.errors import AppError, error_body
 from app.core.logging import configure_logging
 from app.db.session import Database
+from app.services.accounts import LoginThrottle
 from app.services.scan_runner import ScanRunner
 
 logger = logging.getLogger("securebox.api")
@@ -30,11 +31,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         database = Database(settings.database_url)
-        database.create_all()
+        if settings.environment == "test":
+            database.create_all()
+        else:
+            database.require_current_schema()
         app.state.db = database
         runner = ScanRunner(database, settings)
         runner.recover_interrupted()
         app.state.scan_runner = runner
+        app.state.login_throttle = LoginThrottle(
+            settings.login_max_failures, settings.login_window_seconds
+        )
         logger.info(
             "api.startup",
             extra={"context": {"environment": settings.environment, "prefix": settings.api_prefix}},
@@ -97,7 +104,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         details = [
             {
                 "loc": list(error.get("loc", [])),
-                "msg": error.get("msg", ""),
+                "msg": str(error.get("msg", "")).removeprefix("Value error, "),
                 "type": error.get("type", ""),
             }
             for error in exc.errors()

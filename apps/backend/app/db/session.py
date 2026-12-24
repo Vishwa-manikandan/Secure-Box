@@ -7,7 +7,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import create_engine, event
+from sqlalchemy import create_engine, event, inspect
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.db.models import Base
@@ -52,6 +52,22 @@ class Database:
 
     def create_all(self) -> None:
         Base.metadata.create_all(self.engine)
+
+    def require_current_schema(self) -> None:
+        """Fail at startup, not mid-request, when migrations were not applied."""
+        inspector = inspect(self.engine)
+        existing = set(inspector.get_table_names())
+        for table in Base.metadata.sorted_tables:
+            columns = (
+                {column["name"] for column in inspector.get_columns(table.name)}
+                if table.name in existing
+                else set()
+            )
+            if not columns.issuperset(column.name for column in table.columns):
+                raise RuntimeError(
+                    f"The database schema is out of date (table '{table.name}'). "
+                    "Run 'alembic upgrade head' and start the API again."
+                )
 
     @contextmanager
     def session(self) -> Iterator[Session]:

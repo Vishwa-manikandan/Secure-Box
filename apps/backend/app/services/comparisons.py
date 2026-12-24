@@ -69,7 +69,7 @@ def _scan_summary(scan: Scan) -> dict[str, Any]:
     return {
         "scan_id": scan.id,
         "label": _clean(scan.label),
-        "target": _clean(scan.target),
+        "target": _clean(scan.display_target),
         "target_name": _clean(scan.target_name),
         "project_id": scan.project_id,
         "status": scan.status,
@@ -85,8 +85,9 @@ def _iso(value: datetime | None) -> str | None:
 
 
 class ComparisonService:
-    def __init__(self, session: Session) -> None:
+    def __init__(self, session: Session, *, owner_id: int) -> None:
         self.session = session
+        self.owner_id = owner_id
 
     def compare(
         self,
@@ -109,6 +110,7 @@ class ComparisonService:
     def baseline_for(self, head: Scan) -> Scan:
         """Return the previous completed scan of the same project or target."""
         query = select(Scan).where(
+            Scan.owner_id == self.owner_id,
             Scan.id != head.id,
             Scan.status.in_(COMPARISON_STATUSES),
             Scan.created_at <= head.created_at,
@@ -128,7 +130,7 @@ class ComparisonService:
 
     def _get_scan(self, scan_id: str) -> Scan:
         scan = self.session.get(Scan, scan_id)
-        if scan is None:
+        if scan is None or scan.owner_id != self.owner_id:
             raise ScanNotFoundError(f"Scan {scan_id} was not found.")
         return scan
 
@@ -225,6 +227,7 @@ class ComparisonService:
     def _earlier_loose_identities(self, base: Scan) -> dict[str, str]:
         """Map loose finding identities in earlier scans to their scan id."""
         query = select(Scan).where(
+            Scan.owner_id == self.owner_id,
             Scan.id != base.id,
             Scan.status.in_(COMPARISON_STATUSES),
             Scan.created_at <= base.created_at,

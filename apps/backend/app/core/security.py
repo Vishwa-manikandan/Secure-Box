@@ -1,7 +1,6 @@
 """Security primitives.
 
-This module deliberately contains no HTTP routes. It provides the tested
-building blocks that the authentication API in Stage 3 will compose.
+This module contains no HTTP routes; ``app.api.routes.auth`` composes it.
 """
 
 from __future__ import annotations
@@ -13,6 +12,7 @@ import secrets
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Literal
+from urllib.parse import urlparse
 
 import jwt
 from cryptography.fernet import Fernet
@@ -213,6 +213,40 @@ def csrf_token_matches(cookie_hash: str, header_token: str) -> bool:
     return hmac.compare_digest(cookie_hash, header_token)
 
 
+_LOOPBACK_HOSTS = {"localhost", "127.0.0.1", "::1"}
+
+
+def origin_allowed(origin: str | None, settings: Settings) -> bool:
+    if not origin:
+        return False
+    if origin == settings.app_origin:
+        return True
+    if settings.is_production:
+        return False
+    # localhost and 127.0.0.1 are the same machine; accept either locally.
+    try:
+        actual, expected = urlparse(origin), urlparse(settings.app_origin)
+        return (
+            actual.scheme == expected.scheme
+            and actual.port == expected.port
+            and actual.hostname in _LOOPBACK_HOSTS
+            and expected.hostname in _LOOPBACK_HOSTS
+        )
+    except ValueError:
+        return False
+
+
+def validate_origin(
+    origin: str | None, settings: Settings, *, sec_fetch_site: str | None = None
+) -> None:
+    if not origin_allowed(origin, settings):
+        raise CSRFInvalidError(
+            f"This request did not come from the Securebox app. Open it at {settings.app_origin}."
+        )
+    if sec_fetch_site is not None and sec_fetch_site != "same-origin":
+        raise CSRFInvalidError("Request site is not allowed.")
+
+
 def validate_csrf(
     cookie_hash: str,
     header_token: str,
@@ -221,10 +255,7 @@ def validate_csrf(
     *,
     sec_fetch_site: str | None = None,
 ) -> None:
-    if origin != settings.app_origin:
-        raise CSRFInvalidError("Request origin is not allowed.")
-    if sec_fetch_site is not None and sec_fetch_site != "same-origin":
-        raise CSRFInvalidError("Request site is not allowed.")
+    validate_origin(origin, settings, sec_fetch_site=sec_fetch_site)
     if not csrf_token_matches(cookie_hash, header_token):
         raise CSRFInvalidError("CSRF validation failed.")
 
@@ -259,7 +290,7 @@ def cookie_specs(
     csrf_token: str,
 ) -> tuple[CookieSpec, CookieSpec, CookieSpec]:
     secure = bool(settings.cookie_secure)
-    refresh_path = f"{settings.api_prefix.rstrip('/')}/auth"
+    refresh_path = settings.auth_cookie_path
     return (
         CookieSpec(
             name=COOKIE_ACCESS,

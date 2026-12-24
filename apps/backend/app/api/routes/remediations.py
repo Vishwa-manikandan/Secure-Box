@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Query, status
+from typing import Annotated
 
-from app.api.deps import SessionDep, SettingsDep
+from fastapi import APIRouter, Depends, Query, status
+
+from app.api.deps import SessionDep, SettingsDep, UserDep
 from app.schemas.remediation import (
     RemediationList,
     RemediationOut,
@@ -13,6 +15,13 @@ from app.schemas.remediation import (
 from app.services.remediations import RemediationService
 
 router = APIRouter(prefix="/remediations", tags=["remediations"])
+
+
+def _service(session: SessionDep, settings: SettingsDep, user: UserDep) -> RemediationService:
+    return RemediationService(session, settings, owner_id=user.id)
+
+
+ServiceDep = Annotated[RemediationService, Depends(_service)]
 
 
 @router.post(
@@ -24,26 +33,21 @@ router = APIRouter(prefix="/remediations", tags=["remediations"])
         409: {"description": "A remediation already exists for this finding"},
     },
 )
-def propose_remediation(
-    payload: RemediationRequest, session: SessionDep, settings: SettingsDep
-) -> RemediationOut:
-    record = RemediationService(session, settings).propose(payload.scan_id, payload.fingerprint)
-    return RemediationOut.model_validate(record)
+def propose_remediation(payload: RemediationRequest, service: ServiceDep) -> RemediationOut:
+    record = service.propose(payload.scan_id, payload.fingerprint)
+    return RemediationOut.from_record(record)
 
 
 @router.get("", response_model=RemediationList)
 def list_remediations(
-    session: SessionDep,
-    settings: SettingsDep,
+    service: ServiceDep,
     scan_id: str | None = Query(default=None),
     limit: int = Query(default=20, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
 ) -> RemediationList:
-    rows, total = RemediationService(session, settings).history(
-        limit=limit, offset=offset, scan_id=scan_id
-    )
+    rows, total = service.history(limit=limit, offset=offset, scan_id=scan_id)
     return RemediationList(
-        items=[RemediationOut.model_validate(row) for row in rows],
+        items=[RemediationOut.from_record(row) for row in rows],
         total=total,
         limit=limit,
         offset=offset,
@@ -51,10 +55,8 @@ def list_remediations(
 
 
 @router.get("/{remediation_id}", response_model=RemediationOut)
-def get_remediation(
-    remediation_id: str, session: SessionDep, settings: SettingsDep
-) -> RemediationOut:
-    return RemediationOut.model_validate(RemediationService(session, settings).get(remediation_id))
+def get_remediation(remediation_id: str, service: ServiceDep) -> RemediationOut:
+    return RemediationOut.from_record(service.get(remediation_id))
 
 
 @router.post(
@@ -62,12 +64,8 @@ def get_remediation(
     response_model=RemediationOut,
     responses={409: {"description": "Invalid state or no automatic patch"}},
 )
-def approve_remediation(
-    remediation_id: str, session: SessionDep, settings: SettingsDep
-) -> RemediationOut:
-    return RemediationOut.model_validate(
-        RemediationService(session, settings).approve(remediation_id)
-    )
+def approve_remediation(remediation_id: str, service: ServiceDep) -> RemediationOut:
+    return RemediationOut.from_record(service.approve(remediation_id))
 
 
 @router.post(
@@ -75,12 +73,8 @@ def approve_remediation(
     response_model=RemediationOut,
     responses={409: {"description": "Not approved or already applied"}},
 )
-def apply_remediation(
-    remediation_id: str, session: SessionDep, settings: SettingsDep
-) -> RemediationOut:
-    return RemediationOut.model_validate(
-        RemediationService(session, settings).apply(remediation_id)
-    )
+def apply_remediation(remediation_id: str, service: ServiceDep) -> RemediationOut:
+    return RemediationOut.from_record(service.apply(remediation_id))
 
 
 @router.post(
@@ -88,9 +82,5 @@ def apply_remediation(
     response_model=RemediationOut,
     responses={409: {"description": "Nothing to roll back"}},
 )
-def rollback_remediation(
-    remediation_id: str, session: SessionDep, settings: SettingsDep
-) -> RemediationOut:
-    return RemediationOut.model_validate(
-        RemediationService(session, settings).rollback(remediation_id)
-    )
+def rollback_remediation(remediation_id: str, service: ServiceDep) -> RemediationOut:
+    return RemediationOut.from_record(service.rollback(remediation_id))

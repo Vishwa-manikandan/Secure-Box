@@ -41,7 +41,6 @@ class ProjectOut(BaseModel):
     id: int
     name: str
     source_type: str
-    repository_path: str
     repository_name: str | None
     default_branch: str | None
     external_id: str | None
@@ -61,3 +60,8 @@ class ProjectImportResult(BaseModel):
     project: ProjectOut
     repository: RepositorySnapshotOut
     scan: ScanSummary | None = None
+
+
+class ProjectUploadResult(BaseModel):
+    project: ProjectOut
+    scan: ScanSummary

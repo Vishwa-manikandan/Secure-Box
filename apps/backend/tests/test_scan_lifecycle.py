@@ -48,6 +48,7 @@ def _seed_scan(settings: Settings, status: str, target: Path) -> str:
     with database.session() as session:
         session.add(
             Scan(
+                owner_id=1,
                 id=scan_id,
                 target=str(target),
                 target_name=target.name,

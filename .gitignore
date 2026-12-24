@@ -47,7 +47,7 @@ blob-report/
 .playwright/
 
 # ── Docker / data volumes ───────────────────────────────────────────────────
-data/
+/data/
 .docker/
 
 # ── Editors and OS ──────────────────────────────────────────────────────────
