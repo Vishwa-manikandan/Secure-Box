@@ -3,8 +3,8 @@
 ## Parts
 
 ```text
-apps/frontend (Next.js 15)
-  src/middleware.ts            sends visitors without a session to sign in
+apps/frontend (Next.js 16)
+  src/proxy.ts                 sends visitors without a session to sign in
   src/app/(auth)               sign in, sign up, session renewal
   src/app/(app)                dashboard, projects, scans, fixes, rules, settings
   src/app/api/securebox/[...]  same-origin proxy to the API
@@ -69,8 +69,9 @@ new appeared.
   that only one API process may run. Move to a shared queue before adding more.
 - **Regular expressions, not data-flow analysis.** They are fast and easy to review. The cost is
   false alarms and missed logic errors.
-- **No `loading.tsx` in the signed-in pages.** With Next.js 15.5.28 and 15.5.31, that file made
-  about 1 in 8 page changes after a button press hang (8 of 60, and 7 of 60). Without it, 0 of 100
-  hung. Buttons show their own progress.
-- **Rules decide, AI explains.** If AI is enabled, it only rewrites the
-  explanation of a fix.
+- **Next.js 16, not 15.5.** On 15.5.28 and 15.5.31, about 1 in 8 page changes after a button press
+  hung when a `loading.tsx` was present (15 of 120). Without one, 2 to 9 percent of large pages failed
+  to match their HTML on a slow connection (React error 418). On 16.5.3 neither happened in 122 page
+  changes and 684 page loads. Do not go back to 15.5.
+- **Rules decide, AI explains.** If AI is enabled, it only rewrites the explanation of
+  a fix.

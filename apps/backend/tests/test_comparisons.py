@@ -3,9 +3,11 @@ from __future__ import annotations
 from datetime import datetime
 from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 
 from app.core.config import Settings
+from app.services.comparisons import ComparisonService
 from app.services.reports import validate_sarif_structure
 
 
@@ -186,3 +188,37 @@ def test_incomplete_scan_cannot_be_compared(client: TestClient, tmp_path: Path) 
     )
     assert response.status_code == 409
     assert response.json()["error"]["code"] == "comparison_unavailable"
+
+
+def test_two_simultaneous_comparisons_both_succeed(
+    client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "repo"
+    _write(root, "eval(payload)\n")
+    _scan(client, root)
+    _write(root, "value = 1\n")
+    url = f"/api/v1/scans/{_scan(client, root)['id']}"
+
+    build = ComparisonService._build_payload
+    overtaken: list[int] = []
+
+    def slow_build(service: ComparisonService, *scans: object) -> dict[str, object]:
+        payload = build(service, *scans)  # type: ignore[arg-type]
+        if not overtaken:
+            overtaken.append(1)
+            overtaken.append(client.get(f"{url}/compare").status_code)
+        return payload
+
+    store = ComparisonService._store
+
+    def blind_store(service: ComparisonService, *args: object) -> None:
+        # The slower request looked before the faster one had stored its row.
+        if len(overtaken) == 2:
+            monkeypatch.setattr(service.session, "scalar", lambda *_: None)
+        store(service, *args)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(ComparisonService, "_build_payload", slow_build)
+    monkeypatch.setattr(ComparisonService, "_store", blind_store)
+
+    assert client.get(f"{url}/compare").status_code == 200
+    assert overtaken == [1, 200]

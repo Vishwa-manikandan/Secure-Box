@@ -15,6 +15,7 @@ from datetime import datetime
 from typing import Any
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.errors import (
@@ -261,4 +262,9 @@ class ComparisonService:
             self.session.add(existing)
         existing.counts = dict(payload["counts"])
         existing.payload = payload
-        self.session.commit()
+        try:
+            self.session.commit()
+        except IntegrityError:
+            # The same page opened twice at once: the other request stored the
+            # same comparison first.
+            self.session.rollback()

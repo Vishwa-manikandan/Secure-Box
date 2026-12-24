@@ -24,6 +24,11 @@ function send(path: string, init: RequestInit): Promise<Response> {
   return fetch(`/api/securebox${path}`, { ...init, headers });
 }
 
+/** Load a page from the server, so nothing of the last session stays in memory. */
+export function loadPage(address: string): void {
+  window.location.assign(address);
+}
+
 export function markSessionFresh(): void {
   window.localStorage.setItem(REFRESHED_AT, String(Date.now()));
 }
@@ -83,7 +88,7 @@ export async function api<T>(
       if (error.code === "invalid_credentials") throw error;
       if (!(await refreshSession())) {
         const next = window.location.pathname + window.location.search;
-        window.location.assign(`/login?next=${encodeURIComponent(next)}`);
+        loadPage(`/login?next=${encodeURIComponent(next)}`);
         throw error;
       }
       response = await send(path, init);

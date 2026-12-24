@@ -6,7 +6,7 @@ const PUBLIC = new Set(["/login", "/register", "/session"]);
  * Send visitors without an access cookie to sign in. This only decides which
  * page to show; the API checks the session on every request.
  */
-export function middleware(request: NextRequest) {
+export function proxy(request: NextRequest) {
   const { pathname, search } = request.nextUrl;
   if (!PUBLIC.has(pathname) && !request.cookies.has("sb_access")) {
     const url = request.nextUrl.clone();

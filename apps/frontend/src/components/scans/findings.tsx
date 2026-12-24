@@ -43,13 +43,15 @@ export function Findings({
     const index = ordered.findIndex(({ finding }) => finding.fingerprint === fingerprint);
     const match = ordered[index];
     if (!match) return;
-    setFilter("all");
-    setShown(Math.max(PAGE, index + 1));
-    setOpen(match.key);
-    window.setTimeout(
-      () => document.getElementById(`f-${match.key}`)?.scrollIntoView({ block: "center" }),
-      50,
-    );
+    const timer = window.setTimeout(() => {
+      setFilter("all");
+      setShown(Math.max(PAGE, index + 1));
+      setOpen(match.key);
+      window.requestAnimationFrame(() =>
+        document.getElementById(`f-${match.key}`)?.scrollIntoView({ block: "center" }),
+      );
+    });
+    return () => window.clearTimeout(timer);
   }, [ordered]);
 
   const urgent = (finding: Finding) => finding.severity === "critical" || finding.severity === "high";

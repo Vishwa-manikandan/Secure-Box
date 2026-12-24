@@ -4,7 +4,7 @@ import * as Menu from "@radix-ui/react-dropdown-menu";
 import Link from "next/link";
 import { LogOut, Settings } from "lucide-react";
 
-import { api } from "@/lib/client";
+import { api, loadPage } from "@/lib/client";
 import { cn } from "@/lib/utils";
 
 const ITEM =
@@ -27,7 +27,7 @@ export function UserMenu({
 
   async function signOut() {
     await api("/auth/logout", { method: "POST", auth: false }).catch(() => undefined);
-    window.location.assign("/login");
+    loadPage("/login");
   }
 
   return (

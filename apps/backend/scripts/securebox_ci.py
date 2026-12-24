@@ -33,6 +33,7 @@ from app.services.reports import (  # noqa: E402
     generate_sarif_report,
     validate_sarif_structure,
 )
+from app.services.scans import severity_counts  # noqa: E402
 
 SEVERITY_RANK = {
     "info": 0,
@@ -118,12 +119,25 @@ def load_baseline_fingerprints(path: Path) -> set[str]:
     raise SystemExit(f"error: baseline {path} is not a Securebox JSON or SARIF report")
 
 
+def leave_out(scan: ScanModel, patterns: Sequence[str]) -> int:
+    """Drop findings in the given paths from the report. Returns how many."""
+    kept = [
+        finding
+        for finding in scan.findings
+        if not any(fnmatch(finding.path, pattern) for pattern in patterns)
+    ]
+    removed = len(scan.findings) - len(kept)
+    scan.findings = kept
+    scan.findings_count = len(kept)
+    scan.severity_counts = severity_counts(kept)
+    return removed
+
+
 def blocking_findings(
     scan: ScanModel,
     *,
     threshold: str,
     baseline: set[str] | None,
-    allowed: Sequence[str] = (),
 ) -> list[FindingModel]:
     if threshold == "none":
         return []
@@ -133,8 +147,6 @@ def blocking_findings(
         if SEVERITY_RANK.get(finding.severity, 0) < minimum:
             continue
         if baseline is not None and finding.fingerprint in baseline:
-            continue
-        if any(fnmatch(finding.path, pattern) for pattern in allowed):
             continue
         blocking.append(finding)
     return blocking
@@ -158,7 +170,7 @@ def summary_markdown(
     *,
     threshold: str,
     baseline: set[str] | None,
-    allowed: Sequence[str] = (),
+    left_out: int = 0,
 ) -> str:
     counts = scan.severity_counts or {}
     lines = [
@@ -170,7 +182,7 @@ def summary_markdown(
         f"- **Findings:** {scan.findings_count}",
         f"- **Fail threshold:** {threshold}",
         f"- **Baseline:** {'yes' if baseline is not None else 'no'}",
-        f"- **Reported but not blocking:** {', '.join(f'`{item}`' for item in allowed) or 'none'}",
+        f"- **Left out by --allow:** {left_out}",
         "",
         "| Severity | Count |",
         "|---|---:|",
@@ -212,7 +224,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         action="append",
         default=[],
         metavar="GLOB",
-        help="Findings in these paths stay in the report but do not fail the job. Repeatable.",
+        help="Leave findings in these paths out of the report and count them. Repeatable.",
     )
     parser.add_argument("--summary", default=None, help="Append a Markdown summary to this file.")
     parser.add_argument("--label", default="CI scan")
@@ -242,6 +254,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"error: scan failed: {exc}", file=sys.stderr)
         return 2
 
+    left_out = leave_out(scan, args.allow)
     body = render(scan, args.format, None)
 
     if args.output == "-":
@@ -251,11 +264,9 @@ def main(argv: list[str] | None = None) -> int:
         output.parent.mkdir(parents=True, exist_ok=True)
         output.write_text(body + ("\n" if not body.endswith("\n") else ""), encoding="utf-8")
 
-    blocking = blocking_findings(
-        scan, threshold=args.fail_on, baseline=baseline, allowed=args.allow
-    )
+    blocking = blocking_findings(scan, threshold=args.fail_on, baseline=baseline)
     summary = summary_markdown(
-        scan, blocking, threshold=args.fail_on, baseline=baseline, allowed=args.allow
+        scan, blocking, threshold=args.fail_on, baseline=baseline, left_out=left_out
     )
     if args.summary:
         summary_path = Path(args.summary)

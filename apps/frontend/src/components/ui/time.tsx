@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useHydrated } from "@/lib/hydrated";
 
 const RELATIVE = new Intl.RelativeTimeFormat("en", { numeric: "auto" });
 
@@ -17,14 +17,11 @@ function relative(date: Date): string {
 
 /** A time in the reader's own time zone, which only the browser knows. */
 export function Time({ value, style = "full" }: { value: string; style?: "full" | "relative" }) {
-  const [text, setText] = useState("\u00a0");
-  useEffect(() => {
-    const date = new Date(value);
-    setText(
-      style === "relative"
-        ? relative(date)
-        : date.toLocaleString("en", { dateStyle: "medium", timeStyle: "short" }),
-    );
-  }, [style, value]);
-  return <time dateTime={value}>{text}</time>;
+  const hydrated = useHydrated();
+  const date = new Date(value);
+  const text =
+    style === "relative"
+      ? relative(date)
+      : date.toLocaleString("en", { dateStyle: "medium", timeStyle: "short" });
+  return <time dateTime={value}>{hydrated ? text : "\u00a0"}</time>;
 }

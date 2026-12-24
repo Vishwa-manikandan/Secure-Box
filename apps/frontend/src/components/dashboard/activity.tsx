@@ -1,12 +1,12 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
 
 import { CardHeading, ScanPill } from "@/components/ui/primitives";
 import { Time } from "@/components/ui/time";
 import { buttonVariants } from "@/components/ui/button";
 import { plural, type Overview } from "@/lib/api";
+import { useHydrated } from "@/lib/hydrated";
 import { cn } from "@/lib/utils";
 
 const DAYS = 7;
@@ -23,8 +23,7 @@ export function Activity({
   activity: Overview["activity"];
   latest: Overview["latest_scan"];
 }) {
-  const [now, setNow] = useState<Date | null>(null);
-  useEffect(() => setNow(new Date()), [activity]);
+  const now = useHydrated() ? new Date() : null;
 
   const days = Array.from({ length: DAYS }, (_, index) => {
     if (!now) return { key: index, label: "\u00a0", scans: [] as Overview["activity"] };

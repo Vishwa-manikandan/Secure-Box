@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { FolderGit2, ScanLine, Search as SearchIcon, ShieldCheck, type LucideIcon } from "lucide-react";
 
 import { NAV } from "@/components/shell/nav";
@@ -36,22 +36,26 @@ export function Search() {
   const [active, setActive] = useState(0);
   const list = useRef<HTMLUListElement>(null);
 
+  const show = useCallback(() => {
+    setQuery("");
+    setActive(0);
+    setError(null);
+    setOpen(true);
+  }, []);
+
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
         event.preventDefault();
-        setOpen(true);
+        show();
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  }, [show]);
 
   useEffect(() => {
     if (!open) return;
-    setQuery("");
-    setActive(0);
-    setError(null);
     Promise.all([
       api<Page<Project>>("/projects?limit=200"),
       api<Page<ScanSummary>>("/scans?limit=100"),
@@ -119,7 +123,7 @@ export function Search() {
     <>
       <button
         type="button"
-        onClick={() => setOpen(true)}
+        onClick={show}
         aria-label="Search"
         className="flex h-12 w-12 items-center justify-center gap-3 rounded-full bg-white text-sm text-ink-soft shadow-pill hover:bg-fill lg:w-[300px] lg:justify-start lg:px-5"
       >

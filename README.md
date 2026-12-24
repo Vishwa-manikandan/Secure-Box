@@ -89,7 +89,7 @@ Browser ── Next.js web app ── FastAPI ── PostgreSQL or SQLite
            /api/securebox/*    /api/v1/*   private folder with each person's code
 ```
 
-- `apps/frontend`: Next.js 15, React 19, Tailwind CSS
+- `apps/frontend`: Next.js 16, React 19, Tailwind CSS
 - `apps/backend`: Python 3.12, FastAPI, SQLAlchemy 2, Alembic, LangGraph
 
 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) explains the parts and the main decisions. With the

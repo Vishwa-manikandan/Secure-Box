@@ -6,7 +6,7 @@ import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Notice } from "@/components/ui/primitives";
 import type { GitHubConnection, User } from "@/lib/api";
-import { api, markSessionFresh, messageOf } from "@/lib/client";
+import { api, loadPage, markSessionFresh, messageOf } from "@/lib/client";
 
 function useSubmit() {
   const [pending, setPending] = useState(false);
@@ -204,7 +204,7 @@ export function DeleteAccount() {
           event.preventDefault();
           void form.submit(async () => {
             await api("/auth/me", { method: "DELETE", json: { password } });
-            window.location.assign("/login");
+            loadPage("/login");
             return "Deleted.";
           });
         }}

@@ -79,7 +79,7 @@ export async function uploadProject(page: Page, name: string, files: Record<stri
 /** Fail the test on any script error, console error or 5xx answer. */
 export function watchForErrors(page: Page): string[] {
   const problems: string[] = [];
-  page.on("pageerror", (error) => problems.push(`script: ${error.message}`));
+  page.on("pageerror", (error) => problems.push(`script on ${page.url()}: ${error.message}`));
   page.on("console", (message) => {
     if (message.type() === "error") problems.push(`console: ${message.text()}`);
   });

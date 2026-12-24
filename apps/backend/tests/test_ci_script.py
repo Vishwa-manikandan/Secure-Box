@@ -148,9 +148,10 @@ def test_cli_missing_target_returns_error_code(tmp_path: Path) -> None:
     assert securebox_ci.main(["--path", str(tmp_path / "missing")]) == 2
 
 
-def test_allowed_paths_are_reported_but_do_not_fail(vulnerable_repo: Path, tmp_path: Path) -> None:
-    output = tmp_path / "report.json"
-    arguments = ["--path", str(vulnerable_repo), "--format", "json", "--output", str(output)]
+def test_allowed_paths_are_left_out_and_counted(vulnerable_repo: Path, tmp_path: Path) -> None:
+    output, summary = tmp_path / "report.sarif", tmp_path / "summary.md"
+    arguments = ["--path", str(vulnerable_repo), "--output", str(output), "--summary", str(summary)]
     assert securebox_ci.main([*arguments, "--allow", "tests/*"]) == 1
     assert securebox_ci.main([*arguments, "--allow", "app.py"]) == 0
-    assert "SECRET-AWS-ACCESS-KEY" in output.read_text(encoding="utf-8")
+    assert json.loads(output.read_text(encoding="utf-8"))["runs"][0]["results"] == []
+    assert "**Left out by --allow:** 2" in summary.read_text(encoding="utf-8")
