@@ -3,9 +3,7 @@ import { defineConfig, devices } from '@playwright/test';
 export default defineConfig({
   testDir: './tests/e2e',
   fullyParallel: true,
-  forbidOnly: async () => {
-    process.env.CI ? console.warn('Unexpected pdb.only found in test') : null;
-  },
+  forbidOnly: !!process.env.CI,
   retries: 0,
   workers: process.env.CI ? 1 : undefined,
   reporter: 'html',

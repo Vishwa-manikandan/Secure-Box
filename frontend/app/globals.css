@@ -1,0 +1,81 @@
+@import "tailwindcss";
+@import "@fontsource-variable/figtree";
+
+@theme inline {
+  --font-sans: "Figtree Variable", ui-sans-serif, system-ui, sans-serif;
+  --color-background: #eceef2;
+  --color-foreground: #0b0c14;
+  --color-card: #ffffff;
+  --color-muted: #e1e4ea;
+  --color-muted-foreground: #595d6b;
+  --color-secondary: #ffffff;
+  --color-primary: #231fd8;
+  --color-primary-foreground: #ffffff;
+  --color-border: #d3d6de;
+  --color-ring: #231fd8;
+}
+
+@layer base {
+  :root { color-scheme: light; }
+  body { @apply bg-background text-foreground font-sans antialiased; }
+  button, summary { cursor: pointer; }
+  :focus-visible { outline: 3px solid var(--color-ring); outline-offset: 2px; }
+}
+
+/* Wallet: every measure is a multiple of --u (1/440 of the wallet's width), so it scales as one object. */
+@layer components {
+  .wallet-frame { container-type: inline-size; width: 100%; max-width: 440px; }
+  .wallet {
+    --u: calc(100cqw / 440);
+    --peek: calc(58 * var(--u));
+    --extra: calc(46 * var(--u));
+    --pocket: calc(236 * var(--u));
+    position: relative;
+    height: calc(12 * var(--u) + var(--rows) * var(--peek) + var(--raised) * var(--extra) + var(--pocket));
+    border-radius: calc(30 * var(--u));
+    background: #c6c9d0;
+    transition: height .38s cubic-bezier(.2, .8, .2, 1);
+  }
+  .wallet::before {
+    content: ""; position: absolute; inset: calc(2 * var(--u)) calc(2 * var(--u)) calc(60 * var(--u));
+    border: calc(3 * var(--u)) dashed #eceef2; border-bottom: 0; border-radius: calc(28 * var(--u)) calc(28 * var(--u)) 0 0;
+  }
+  .wallet-card {
+    position: absolute; display: flex; flex-direction: column;
+    top: calc(12 * var(--u) + var(--row) * var(--peek) + var(--above) * var(--extra));
+    left: calc(12 * var(--u)); right: calc(12 * var(--u));
+    height: calc(172 * var(--u));
+    padding: 0 calc(22 * var(--u));
+    border-radius: calc(20 * var(--u));
+    color: #fff; text-align: left;
+    box-shadow: 0 calc(-2 * var(--u)) calc(8 * var(--u)) rgb(11 12 20 / .22), inset 0 1px 0 rgb(255 255 255 / .4);
+    transition: top .38s cubic-bezier(.2, .8, .2, 1);
+  }
+  .wallet-card:focus-visible { outline-color: #fff; outline-offset: calc(-6 * var(--u)); }
+  .wallet-card-top { display: flex; align-items: center; justify-content: space-between; height: var(--peek); font-size: max(14px, calc(18 * var(--u))); font-weight: 650; }
+  .wallet-card-more { display: flex; justify-content: space-between; font-size: max(12px, calc(14.5 * var(--u))); font-weight: 500; opacity: 0; transition: opacity .2s; }
+  .wallet-card[data-raised="true"] .wallet-card-more { opacity: 1; }
+
+  .wallet-pocket { position: absolute; inset: auto 0 0; height: var(--pocket); pointer-events: none; }
+  .wallet-pocket > svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+  .wallet-total { position: absolute; left: calc(32 * var(--u)); bottom: calc(40 * var(--u)); }
+  .wallet-value { font-size: calc(76 * var(--u)); line-height: 1; font-weight: 500; letter-spacing: -.035em; }
+  .wallet-label { margin-top: calc(8 * var(--u)); font-size: max(13px, calc(17 * var(--u))); color: var(--color-muted-foreground); }
+  .wallet-tab {
+    position: absolute; left: 50%; bottom: 0; translate: -50% 0; pointer-events: auto;
+    display: grid; place-items: center;
+    width: calc(76 * var(--u)); height: calc(28 * var(--u)); min-height: 24px;
+    border-radius: calc(12 * var(--u)) calc(12 * var(--u)) 0 0;
+    background: var(--color-primary); color: #fff;
+  }
+  .wallet-tab:hover { background: #1612ad; }
+
+  .finish-ember { background: radial-gradient(58% 130% at 58% 20%, #ffe07a 0%, #ffab33 32%, #ec5a1d 66%, #c5300f 100%); }
+  .finish-cobalt { background: radial-gradient(62% 140% at 58% 20%, #4ba6ff 0%, #1c6cf0 42%, #1043c2 80%, #0b2f98 100%); }
+  .finish-pine { background: radial-gradient(62% 140% at 60% 20%, #6fe3b0 0%, #1aa57c 40%, #08705a 74%, #045043 100%); }
+  .finish-plum { background: radial-gradient(62% 140% at 56% 20%, #f79ad0 0%, #c64aa8 36%, #7d2389 74%, #541465 100%); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wallet, .wallet-card, .wallet-card-more { transition: none; }
+}
