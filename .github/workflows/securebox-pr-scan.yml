@@ -1,0 +1,83 @@
+name: Securebox PR scan
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+  security-events: write
+
+concurrency:
+  group: securebox-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  scan:
+    name: Scan changed pull request
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: apps/backend/pyproject.toml
+
+      - name: Install scanner
+        run: pip install -e apps/backend
+
+      - name: Prepare base branch
+        run: |
+          git fetch origin "${{ github.base_ref }}" --depth=1
+          git worktree add "$RUNNER_TEMP/base" "origin/${{ github.base_ref }}"
+
+      - name: Scan base branch (baseline)
+        run: |
+          python apps/backend/scripts/securebox_ci.py \
+            --path "$RUNNER_TEMP/base" \
+            --format json \
+            --output "$RUNNER_TEMP/securebox-base.json" \
+            --fail-on none \
+            --label "Base ${{ github.base_ref }}"
+
+      # These paths hold deliberate samples and the text of the rules. The job
+      # summary shows how many findings were left out.
+      - name: Scan pull request
+        run: |
+          python apps/backend/scripts/securebox_ci.py \
+            --path . \
+            --format sarif \
+            --output "$RUNNER_TEMP/securebox-pr.sarif" \
+            --baseline "$RUNNER_TEMP/securebox-base.json" \
+            --fail-on high \
+            --allow "apps/backend/tests/*" \
+            --allow "apps/frontend/e2e/*" \
+            --allow "apps/backend/app/scanners/rules.py" \
+            --allow "docs/*" \
+            --summary "$GITHUB_STEP_SUMMARY" \
+            --label "PR #${{ github.event.pull_request.number }}"
+
+      - name: Upload SARIF to code scanning
+        if: always() && github.event.pull_request.head.repo.full_name == github.repository
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: ${{ runner.temp }}/securebox-pr.sarif
+          category: securebox
+
+      - name: Upload report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: securebox-pr-report
+          path: |
+            ${{ runner.temp }}/securebox-pr.sarif
+            ${{ runner.temp }}/securebox-base.json
+          if-no-files-found: warn
+          retention-days: 14

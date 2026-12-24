@@ -1,0 +1,61 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html {
+    color-scheme: light;
+  }
+  body {
+    @apply bg-canvas font-sans text-sm text-ink antialiased;
+  }
+  :focus-visible {
+    outline: 2px solid #111214;
+    outline-offset: 2px;
+  }
+  h1,
+  h2,
+  h3 {
+    text-wrap: balance;
+  }
+}
+
+@layer components {
+  .card {
+    @apply rounded-card border border-white bg-card shadow-card;
+  }
+  .tile {
+    @apply rounded-[20px] bg-white shadow-pill;
+  }
+  .field {
+    @apply h-11 w-full rounded-2xl border border-line bg-white px-4 text-sm text-ink placeholder:text-muted/70 focus:border-ink focus:outline-none;
+  }
+  .label {
+    @apply mb-1.5 block text-[13px] font-medium text-ink;
+  }
+  .surface-green {
+    background:
+      radial-gradient(90% 80% at 12% 6%, #dcef9c 0%, rgba(220, 239, 156, 0) 62%),
+      linear-gradient(150deg, #8fd05e 0%, #3da850 48%, #0f8a3c 100%);
+  }
+  .surface-orange {
+    background:
+      radial-gradient(80% 70% at 10% 6%, #e8cfd6 0%, rgba(232, 207, 214, 0) 60%),
+      linear-gradient(150deg, #f3a26a 0%, #ee6a24 50%, #d94a05 100%);
+  }
+  .surface-slate {
+    background:
+      radial-gradient(90% 80% at 12% 6%, #d9dbe3 0%, rgba(217, 219, 227, 0) 62%),
+      linear-gradient(150deg, #a3a7b3 0%, #6d717d 55%, #50535d 100%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

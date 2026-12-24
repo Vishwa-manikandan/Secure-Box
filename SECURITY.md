@@ -1,10 +1,49 @@
 # Security Policy
 
-## Reporting a Vulnerability
-If you discover a security vulnerability in Securebox, please report it responsibly. 
+## Supported versions
 
-## Our Approach to Security
-Securebox is built with security at its core:
-- **No Execution**: We never execute untrusted code from scanned repositories.
-- **Secret Management**: We use strict environment variable management and avoid hardcoding credentials.
-- **Controlled Fixes**: AI-generated fixes are designed to be reviewed and verified before application.
+Securebox is pre-1.0. Security fixes are applied to the `main` branch only.
+
+## Reporting a vulnerability
+
+Please report vulnerabilities privately through GitHub Security Advisories:
+
+<https://github.com/Vishwa-manikandan/Secure-Box/security/advisories/new>
+
+Include the affected endpoint or module, reproduction steps, impact, and any suggested
+mitigation. Do not include real credentials in the report. You can expect an initial response
+within a few business days; this is a volunteer project, so no formal SLA is offered.
+
+Please do not open a public issue, pull request or discussion for an undisclosed
+vulnerability.
+
+## Security model
+
+- **Read only.** Uploaded and imported code is read as bytes. It is never imported, built or run.
+- **Private data.** Each project, scan and fix belongs to one account. Other accounts get "not
+  found". Deleting an account deletes its stored code, scans and fixes.
+- **Passwords.** Stored with PBKDF2. Repeated failures are blocked for a while, for each account.
+- **Sessions.** HTTP-only cookies, short access tokens and single-use refresh tokens. Changes need a
+  CSRF token and the right origin.
+- **GitHub tokens.** Stored encrypted and never returned. Private repositories that only the
+  server's token can read are hidden.
+- **Uploads.** ZIP paths, links, sizes and file counts are checked before anything is written.
+- **Redaction.** Secret values are masked before they are stored, logged or returned. A suggested
+  patch never contains a line with a detected secret.
+- **Limits.** File size, file count, findings and scan time are capped. Skipped files are listed.
+- **Start-up checks.** Production refuses SQLite, a missing secret key, plain HTTP, server-folder
+  scans and test commands for uploaded code.
+
+## Known limits
+
+- The stored project copy holds the original code, including any secrets in it. Protect that disk.
+- Email addresses are not confirmed, and there is no second factor.
+- Sign-in limits are kept in memory. They reset at a restart and do not span several API processes.
+- Checks match patterns, so they can miss problems and raise false alarms.
+
+## Operator checklist
+
+- Follow "Put it online" in the [README](README.md).
+- Keep the API off the public internet, behind the web app.
+- Encrypt and back up the database and the project folder.
+- Close sign-up if the service is only for your team.

@@ -1,0 +1,217 @@
+"""LangGraph orchestration for a repository scan.
+
+The graph is deterministic and offline: it discovers files, runs every analyzer
+over each file exactly once, then finalises the report. LLM review is
+intentionally not wired in this phase; no node pretends to use a model.
+
+Cancellation is cooperative: the worker checks ``should_cancel`` between files
+and returns the findings collected so far.
+"""
+
+from __future__ import annotations
+
+import logging
+import time
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any, TypedDict
+
+from langgraph.graph import END, START, StateGraph
+
+from app.scanners.confidential import scan_file_sensitivity, scan_for_confidential
+from app.scanners.dependencies import scan_for_dependencies
+from app.scanners.discovery import discover_files
+from app.scanners.patterns import scan_for_patterns
+from app.scanners.secrets import scan_for_secrets
+from app.scanners.types import Coverage, FileEntry, Finding, ScanOptions, ScanOutcome
+
+logger = logging.getLogger(__name__)
+
+MAX_FINDINGS_PER_FILE = 200
+PROGRESS_INTERVAL = 10
+
+
+class ScanState(TypedDict, total=False):
+    root: Path
+    options: ScanOptions
+    deadline: float
+    coverage: Coverage
+    files: list[FileEntry]
+    findings: list[Finding]
+    notes: list[str]
+    cancelled: bool
+    should_cancel: Callable[[], bool] | None
+    on_progress: Callable[[int, int], None] | None
+
+
+def _discover(state: ScanState) -> dict[str, object]:
+    options = state["options"]
+    coverage = state["coverage"]
+    entries, discovered = discover_files(
+        state["root"],
+        max_file_bytes=options.max_file_bytes,
+        max_files=options.max_files,
+        max_skip_samples=options.max_skipped_entries,
+    )
+    coverage.files_discovered = discovered.files_discovered
+    coverage.skipped_samples = discovered.skipped_samples
+    coverage.skipped_counts = discovered.skipped_counts
+    coverage.ignored_directories = discovered.ignored_directories
+    coverage.truncated = discovered.truncated
+    for note in discovered.notes:
+        coverage.note(note)
+    coverage.max_inventory_entries = options.max_inventory_entries
+    coverage.record_inventory(entries)
+    if coverage.inventory_truncated:
+        coverage.note(
+            f"File inventory limited to {options.max_inventory_entries} entries; "
+            "counts still cover every discovered file."
+        )
+
+    on_progress = state.get("on_progress")
+    if on_progress is not None:
+        on_progress(0, len(entries))
+
+    logger.info(
+        "scan.discover",
+        extra={
+            "context": {
+                "files": len(entries),
+                "skipped": coverage.files_skipped,
+            }
+        },
+    )
+    return {"files": entries, "coverage": coverage}
+
+
+def _analyze(state: ScanState) -> dict[str, object]:
+    coverage = state["coverage"]
+    findings: list[Finding] = []
+    notes: list[str] = []
+    files = state["files"]
+    should_cancel = state.get("should_cancel")
+    on_progress = state.get("on_progress")
+    cancelled = False
+
+    for index, entry in enumerate(files):
+        if should_cancel is not None and should_cancel():
+            cancelled = True
+            remaining = len(files) - index
+            coverage.skipped_counts["cancelled"] = (
+                coverage.skipped_counts.get("cancelled", 0) + remaining
+            )
+            coverage.truncated = True
+            coverage.note("Scan was cancelled; results cover only the files already read.")
+            break
+        if time.monotonic() > state["deadline"]:
+            remaining = len(files) - index
+            coverage.skipped_counts["not_analyzed_budget"] = (
+                coverage.skipped_counts.get("not_analyzed_budget", 0) + remaining
+            )
+            coverage.truncated = True
+            coverage.note("Scan time budget exhausted; remaining files were not analysed.")
+            break
+        try:
+            data = entry.path.read_bytes()
+        except OSError:
+            coverage.record_skip(entry.relative, "unreadable", entry.size)
+            continue
+
+        text = data.decode("utf-8", errors="replace")
+        coverage.files_scanned += 1
+        coverage.bytes_scanned += entry.size
+
+        file_findings = scan_file_sensitivity(entry.relative)
+        file_findings.extend(scan_for_secrets(entry.relative, text))
+        file_findings.extend(scan_for_patterns(entry.relative, text))
+        file_findings.extend(scan_for_confidential(entry.relative, text))
+        file_findings.extend(scan_for_dependencies(entry.relative, text))
+        if len(file_findings) > MAX_FINDINGS_PER_FILE:
+            notes.append(f"{entry.relative}: findings truncated to {MAX_FINDINGS_PER_FILE}.")
+            file_findings = file_findings[:MAX_FINDINGS_PER_FILE]
+        findings.extend(file_findings)
+
+        if on_progress is not None:
+            processed = index + 1
+            if processed % PROGRESS_INTERVAL == 0 or processed == len(files):
+                on_progress(processed, len(files))
+
+    if coverage.files_scanned == 0 and not cancelled:
+        coverage.note("No readable text files were analysed.")
+
+    return {"findings": findings, "notes": notes, "cancelled": cancelled}
+
+
+def _finalize(state: ScanState) -> dict[str, object]:
+    options = state["options"]
+    coverage = state["coverage"]
+    findings = state["findings"]
+
+    deduped: dict[tuple[str, str, int, int], Finding] = {}
+    for finding in findings:
+        deduped.setdefault((finding.rule_id, finding.path, finding.line, finding.column), finding)
+    ordered = sorted(deduped.values(), key=Finding.sort_key)
+
+    if len(ordered) > options.max_findings:
+        coverage.truncated = True
+        coverage.note(
+            f"Finding limit of {options.max_findings} reached; additional findings were dropped."
+        )
+        ordered = ordered[: options.max_findings]
+
+    logger.info(
+        "scan.complete",
+        extra={
+            "context": {
+                "files_scanned": coverage.files_scanned,
+                "files_skipped": coverage.files_skipped,
+                "findings": len(ordered),
+                "cancelled": bool(state.get("cancelled")),
+            }
+        },
+    )
+    return {"findings": ordered}
+
+
+def build_scan_graph() -> Any:
+    graph = StateGraph(ScanState)
+    graph.add_node("discover", _discover)
+    graph.add_node("analyze", _analyze)
+    graph.add_node("finalize", _finalize)
+    graph.add_edge(START, "discover")
+    graph.add_edge("discover", "analyze")
+    graph.add_edge("analyze", "finalize")
+    graph.add_edge("finalize", END)
+    return graph.compile()
+
+
+_SCAN_GRAPH = build_scan_graph()
+
+
+def execute_scan(
+    root: Path,
+    options: ScanOptions,
+    *,
+    should_cancel: Callable[[], bool] | None = None,
+    on_progress: Callable[[int, int], None] | None = None,
+) -> ScanOutcome:
+    initial: ScanState = {
+        "root": root,
+        "options": options,
+        "deadline": time.monotonic() + options.max_scan_seconds,
+        "findings": [],
+        "notes": [],
+        "coverage": Coverage(),
+        "cancelled": False,
+        "should_cancel": should_cancel,
+        "on_progress": on_progress,
+    }
+    result = _SCAN_GRAPH.invoke(initial)
+    coverage: Coverage = result["coverage"]
+    for note in result.get("notes", []):
+        coverage.note(note)
+    return ScanOutcome(
+        coverage=coverage,
+        findings=list(result["findings"]),
+        cancelled=bool(result.get("cancelled")),
+    )
