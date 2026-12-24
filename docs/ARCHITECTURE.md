@@ -69,7 +69,8 @@ new appeared.
   that only one API process may run. Move to a shared queue before adding more.
 - **Regular expressions, not data-flow analysis.** They are fast and easy to review. The cost is
   false alarms and missed logic errors.
-- **`router.refresh()` is not trusted alone.** Next.js 15.5 sometimes fetched a finished scan
-  without showing it. `AutoRefresh` also asks for the scan and reloads the page if it is stuck.
-- **Models and AI text.** Rules decide what is a finding. If AI is enabled, it only rewrites the
+- **No `loading.tsx` in the signed-in pages.** With Next.js 15.5.28 and 15.5.31, that file made
+  about 1 in 8 page changes after a button press hang (8 of 60, and 7 of 60). Without it, 0 of 100
+  hung. Buttons show their own progress.
+- **Rules decide, AI explains.** If AI is enabled, it only rewrites the
   explanation of a fix.

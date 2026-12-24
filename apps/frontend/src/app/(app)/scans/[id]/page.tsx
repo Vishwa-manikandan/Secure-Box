@@ -87,7 +87,7 @@ export default async function ScanPage({
     const share = scan.files_discovered ? (scan.files_scanned / scan.files_discovered) * 100 : 0;
     return (
       <>
-        <AutoRefresh scans={[scan.id]} />
+        <AutoRefresh active />
         <PageTitle title={title}>
           <CancelScan id={scan.id} />
         </PageTitle>

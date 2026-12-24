@@ -6,7 +6,7 @@ import { ProjectActions } from "@/components/projects/project-actions";
 import { ScanList } from "@/components/scans/scan-list";
 import { CardHeading, Empty, Notice, PageTitle, Unavailable } from "@/components/ui/primitives";
 import { Time } from "@/components/ui/time";
-import { activeIds, plural, type Page, type Project, type ScanSummary } from "@/lib/api";
+import { isActive, plural, type Page, type Project, type ScanSummary } from "@/lib/api";
 import { fetchApi } from "@/lib/server";
 
 export const metadata = { title: "Project" };
@@ -26,7 +26,7 @@ export default async function ProjectPage({ params }: { params: Promise<{ id: st
   const github = project.source_type === "github";
   return (
     <>
-      <AutoRefresh scans={activeIds(scans.data?.items ?? [])} />
+      <AutoRefresh active={scans.data?.items.some((scan) => isActive(scan.status)) ?? false} />
       <PageTitle
         title={project.name}
         description={

@@ -82,7 +82,7 @@ export default async function DashboardPage() {
 
   return (
     <>
-      <AutoRefresh scans={latest && isActive(latest.status) ? [latest.id] : []} />
+      <AutoRefresh active={latest !== null && isActive(latest.status)} />
       <header className="mb-5 flex items-center justify-between gap-4">
         <Greeting name={firstName} />
         <div className="flex shrink-0 items-center gap-2">

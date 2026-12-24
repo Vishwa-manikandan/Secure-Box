@@ -201,10 +201,6 @@ export function isActive(status: ScanStatus): boolean {
   return status === "queued" || status === "running";
 }
 
-export function activeIds(scans: ScanSummary[]): string[] {
-  return scans.filter((scan) => isActive(scan.status)).map((scan) => scan.id);
-}
-
 export function plural(count: number, one: string, many = `${one}s`): string {
   return `${count.toLocaleString("en")} ${count === 1 ? one : many}`;
 }

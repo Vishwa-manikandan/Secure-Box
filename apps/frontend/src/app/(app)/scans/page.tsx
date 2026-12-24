@@ -6,7 +6,7 @@ import { AddProject } from "@/components/projects/add-project";
 import { ScanList } from "@/components/scans/scan-list";
 import { buttonVariants } from "@/components/ui/button";
 import { Empty, PageTitle, Unavailable } from "@/components/ui/primitives";
-import { activeIds, plural, type AuthOptions, type Page, type ScanSummary } from "@/lib/api";
+import { isActive, plural, type AuthOptions, type Page, type ScanSummary } from "@/lib/api";
 import { fetchApi } from "@/lib/server";
 
 export const metadata = { title: "Scans" };
@@ -29,7 +29,7 @@ export default async function ScansPage({
 
   return (
     <>
-      <AutoRefresh scans={activeIds(items)} />
+      <AutoRefresh active={items.some((scan) => isActive(scan.status))} />
       <PageTitle title="Scans" description={`${plural(total, "scan")}, newest first`}>
         {options.data ? <AddProject options={options.data} /> : null}
       </PageTitle>
