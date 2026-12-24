@@ -48,3 +48,20 @@ def test_findings_have_stable_fingerprints() -> None:
     first = scan_for_patterns("app.py", "eval(payload)\n")
     second = scan_for_patterns("app.py", "eval(payload)\n")
     assert first[0].fingerprint == second[0].fingerprint
+
+
+def test_python_comments_are_not_flagged() -> None:
+    assert rule_ids("run.py", "# never use shell=True here\n") == set()
+    assert rule_ids("run.py", "x = 1  # eval(value) was removed\n") == set()
+
+
+def test_code_beside_a_comment_or_hash_string_is_still_flagged() -> None:
+    assert "SEC-PY-004" in rule_ids("run.py", "run(cmd, shell=True)  # trusted\n")
+    assert "SEC-PY-001" in rule_ids("run.py", 'x = "# text"; eval(value)\n')
+    assert "SEC-PY-001" in rule_ids("broken.py", "x = (\n# eval(value)\n")
+
+
+def test_javascript_line_comments_are_not_flagged() -> None:
+    assert rule_ids("view.ts", "  // el.innerHTML = value\n") == set()
+    assert "SEC-JS-005" in rule_ids("view.ts", "/*\n// */ el.innerHTML = value\n")
+    assert "SEC-JS-005" in rule_ids("view.ts", "el.innerHTML = value // fine\n")

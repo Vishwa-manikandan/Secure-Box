@@ -1,150 +1,75 @@
 # Architecture
 
-## 1. Scope of this phase
-
-The foundation delivers one complete vertical slice: start a scan of a local repository,
-analyze it deterministically, persist redacted results with coverage, and present them through
-a typed API and UI, including SARIF export. AI review, GitHub connectivity, fix generation and
-skill validation are later phases; no module pretends to provide them.
-
-## 2. Components
+## Parts
 
 ```text
-apps/frontend (Next.js, server components)
-  └── /api/securebox/[...path]  runtime proxy → SECUREBOX_API_URL
+apps/frontend (Next.js 15)
+  src/middleware.ts            sends visitors without a session to sign in
+  src/app/(auth)               sign in, sign up, session renewal
+  src/app/(app)                dashboard, projects, scans, fixes, rules, settings
+  src/app/api/securebox/[...]  same-origin proxy to the API
 apps/backend (FastAPI)
-  ├── api/routes        health, rules, scans
-  ├── schemas           Pydantic request/response contracts
-  ├── services/scans    orchestration + persistence + redaction boundary
-  ├── services/sarif    SARIF 2.1.0 serialization
-  ├── scanners/graph    LangGraph: discover → analyze → finalize
-  ├── scanners/*        discovery, rule catalog, entropy, redaction
-  ├── db                SQLAlchemy models and session factory
-  └── core              settings, errors, logging, path containment
+  api/routes                   auth, github, projects, scans, reports, remediations, overview, rules
+  services                     accounts, projects, storage, scans, comparison, fixes, reports
+  scanners                     file discovery, rules, secrets, personal data, packages
+  remediation                  patch planner and private workspace
+  db, migrations               SQLAlchemy models and Alembic
+  manage.py                    operator commands
 ```
 
-The frontend is a server-rendered UI. Pages fetch through a same-origin route handler so the
-browser never needs a backend origin and the Docker image can be configured at runtime.
+The browser talks only to the web app. The proxy passes cookies to the API, so one build works in
+any environment (`SECUREBOX_API_URL` is read at runtime).
 
-## 3. Scan pipeline
+## Sessions
 
-`POST /api/v1/scans` performs a synchronous scan. Synchronous execution keeps the foundation
-honest: the response is the finished scan, not a job id that would require a worker that does
-not exist yet.
+- `sb_access`: a signed 15-minute token. The API also checks its session row on every request, so
+  signing out works at once.
+- `sb_refresh`: a random single-use token, stored as a hash and sent only to `/api/securebox/auth`.
+  Using an old one ends the whole session family.
+- `sb_csrf`: readable by the page, which repeats it in `X-CSRF-Token` for every change. Changes also
+  need the right `Origin`.
 
-1. **Validate** — Pydantic validates the request (`target` length/format, optional label).
-2. **Resolve** — `resolve_scan_target` normalizes the target and enforces containment inside
-   one of `SECUREBOX_SCAN_ROOTS`. Failures return a structured 4xx error.
-3. **Discover** — `discovery.py` walks the tree without following directory symlinks into
-   unapproved locations. It records every candidate as scannable or skipped with a reason
-   (`binary`, `too_large`, `unsupported_extension`, `symlink`, `excluded`, `budget`).
-4. **Analyze** — with a per-file cap of 200 findings and a global limit, each text file is
-   matched against the rule catalog. Secret rules add entropy and placeholder filtering so
-   documentation examples do not dominate results. Snippets are redacted immediately.
-5. **Finalize** — severity counts, coverage totals, duration and status are computed. The
-   scan and findings are written in one transaction. If the wall-clock budget is exhausted,
-   remaining files are counted as skipped with reason `not_analyzed_budget` — never dropped.
+The page renews the session before the access token ends. Tabs take turns with a browser lock,
+because a refresh token works only once.
 
-LangGraph owns the sequencing (`StateGraph` with typed state). Nodes are thin: the business
-logic lives in testable functions, and the graph makes the stages explicit for the upcoming AI
-review node.
+## Ownership
 
-## 4. Data model
+Projects, scans and fixes have an `owner_id`. Every query filters on it, and another person's item
+answers 404. Code is stored under `projects_root/u{owner}/`.
 
-```text
-scans
-  id (uuid str, pk), label, target, target_name, status,
-  created_at, completed_at, duration_ms,
-  files_discovered, files_scanned, files_skipped,
-  findings_count, severity_counts (JSON), coverage (JSON), error
+A repository that is readable only with the server's own GitHub token counts as not found.
+Otherwise anyone could import the operator's private code.
 
-findings
-  id (int, pk), scan_id (fk, cascade delete), rule_id, title, severity,
-  category, path, line, column, snippet (redacted), fingerprint, cwe, remediation
-```
+## Scan
 
-- `severity_counts` and `coverage` are JSON documents so coverage reasons can evolve without a
-  migration per reason. They are validated by Pydantic before storage.
-- `fingerprint` is a truncated SHA-256 over rule id, path, line and the redacted match,
-  intended for stable identity across runs (SARIF `partialFingerprints`).
-- Indexes: scan `created_at`, finding `scan_id`, and `(scan_id, severity)`.
-- Alembic owns schema changes. `Base.metadata.create_all` is used only for tests and local
-  bootstrap. Models avoid SQLite-only types; JSON maps to `JSONB`-compatible SQLAlchemy `JSON`.
-- PostgreSQL readiness: swap `SECUREBOX_DATABASE_URL` and install the driver. Nothing in the
-  query layer uses raw SQL or SQLite-specific syntax.
+1. A project scan is stored as `queued`. A database constraint allows one active scan per project.
+2. A worker thread claims it, finds the files and matches the rules. Python comments and JavaScript
+   line comments do not raise risky-code findings. They still raise secret findings.
+3. Snippets are redacted before anything is stored.
+4. Findings, counts and coverage are written in one transaction.
 
-## 5. Rule model
+A scan that was running when the API stopped is marked as failed at the next start.
 
-Rules are declarative data, not code:
+The score of a scan is `100 × 60 / (60 + penalty)`. A critical finding adds 40, high 15, medium 5
+and low 1. The dashboard shows the average over the latest finished scan of each project.
 
-```python
-Rule(id, title, severity, category, description, remediation, cwe)
-SecretRule(rule, pattern, entropy_floor, placeholder_terms)
-PatternRule(rule, pattern, file_globs, ...)
-```
+## Fixes
 
-The catalog is the single source of truth for the API, the UI and the scanner. Adding a rule
-requires no wiring in the pipeline. Regexes are bounded and run on line-oriented text with a
-snippet cap, and matches are deduplicated by rule/path/line/column.
+The planner changes one line, and only when the result is a complete replacement. It refuses lines
+that hold a secret. The database stores that line, a digest of the file and the diff. The diff
+leaves out nearby lines that hold secrets.
 
-Secret detection layers:
+After approval, the project is copied to a private workspace. The digest must match, the line is
+changed, and the copy is scanned again. The fix is `verified` when the finding is gone and nothing
+new appeared.
 
-1. Provider-prefixed patterns (AWS, GitHub, Google, Slack, Stripe, OpenAI, JWT, private keys).
-2. A generic assignment pattern with a Shannon-entropy floor.
-3. Placeholder filtering (`example`, `changeme`, `your_`, `<...>`, repeated characters) to
-   avoid manufacturing findings from documentation.
+## Decisions
 
-Redaction happens at the boundary: the scanner returns a masked match and the persistence
-layer only ever sees redacted snippets. Tests assert that known fake secrets never appear in
-API responses or the SQLite file.
-
-## 6. Error and response contract
-
-Errors are structured JSON: `{"error": {"code", "message", "request_id"}}`. The app attaches a
-request id to every response (`X-Request-ID`) and logs with the same id. Validation errors map
-to 422, unknown scans to 404, containment violations to 400/403, and unexpected failures to a
-generic 500 without leaking internals.
-
-The frontend distinguishes "backend unavailable" (network failure, `status: 0`) from an
-authoritative 404, so a dead backend never renders a misleading "not found" page.
-
-## 7. SARIF
-
-`GET /api/v1/scans/{id}/sarif` emits SARIF 2.1.0 with one run per scan:
-
-- `tool.driver.rules` mirrors the rule catalog used by the scan.
-- Results carry rule id, level (`error`/`warning`/`note`), message, physical location and
-  `partialFingerprints`.
-- Coverage is attached as run properties so consumers can see what was skipped and why.
-
-## 8. Deployment
-
-- `infra/docker/backend.Dockerfile`: Python 3.12 slim, non-root user, migrations at start,
-  healthcheck against `/api/v1/health`, data volume at `/data`, scan mount at `/workspace`.
-- `infra/docker/frontend.Dockerfile`: Bun install/build, Next.js standalone output, non-root
-  Node runtime, runtime `SECUREBOX_API_URL`.
-- `docker-compose.yml` wires the two services, a named data volume and a **read-only** scan
-  mount. The frontend waits for the API healthcheck.
-
-## 9. Deliberate decisions
-
-- **No background queue yet.** A synchronous scan is truthful and testable; a queue without
-  workers, retries and progress would be a placeholder. Timeouts are enforced and surfaced.
-- **Regex rules before AST/taint.** They are deterministic, fast and auditable, and they match
-  the first real use case (leaked credentials). Taint analysis needs per-language parsers and
-  belongs in a dedicated phase.
-- **LangGraph from day one.** The graph is small but real, so the AI review node can be added
-  as a stage with explicit state rather than a rewrite.
-- **Runtime proxy, not build-time rewrites.** Keeps a single frontend build deployable to any
-  environment and avoids exposing the backend origin to the client.
-
-## 10. Extension points
-
-| Area | Where |
-| --- | --- |
-| New rules | `app/scanners/rules.py` |
-| New skip reasons / file classes | `app/scanners/discovery.py`, `app/schemas/scan.py` |
-| AI review stage | `app/scanners/graph.py` (new node), `app/services/scans.py` |
-| New persistence backend | `app/db/session.py` + `SECUREBOX_DATABASE_URL` |
-| GitHub integration | new `app/services/github.py` + routes; tokens encrypted at rest |
-| UI surfaces | `apps/frontend/src/app/*`, typed client in `src/lib/api.ts` |
+- **Background threads, not a separate queue.** It keeps the setup to two processes. The cost is
+  that only one API process may run. Move to a shared queue before adding more.
+- **Regular expressions, not data-flow analysis.** They are fast and easy to review. The cost is
+  false alarms and missed logic errors.
+- **`router.refresh()` is not trusted alone.** Next.js 15.5 sometimes fetched a finished scan
+  without showing it. `AutoRefresh` also asks for the scan and reloads the page if it is stuck.
+- **Models and AI text.** Rules decide what is a finding. If AI is enabled, it only rewrites the
+  explanation of a fix.

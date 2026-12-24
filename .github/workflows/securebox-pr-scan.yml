@@ -47,6 +47,7 @@ jobs:
             --fail-on none \
             --label "Base ${{ github.base_ref }}"
 
+      # The allowed paths hold deliberate samples and the text of the rules.
       - name: Scan pull request
         run: |
           python apps/backend/scripts/securebox_ci.py \
@@ -55,6 +56,10 @@ jobs:
             --output "$RUNNER_TEMP/securebox-pr.sarif" \
             --baseline "$RUNNER_TEMP/securebox-base.json" \
             --fail-on high \
+            --allow "apps/backend/tests/*" \
+            --allow "apps/frontend/e2e/*" \
+            --allow "apps/backend/app/scanners/rules.py" \
+            --allow "docs/*" \
             --summary "$GITHUB_STEP_SUMMARY" \
             --label "PR #${{ github.event.pull_request.number }}"
 

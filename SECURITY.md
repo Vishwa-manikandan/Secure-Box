@@ -19,37 +19,31 @@ vulnerability.
 
 ## Security model
 
-Securebox is a local-first developer tool. The trust boundary is the API process:
+- **Read only.** Uploaded and imported code is read as bytes. It is never imported, built or run.
+- **Private data.** Each project, scan and fix belongs to one account. Other accounts get "not
+  found". Deleting an account deletes its stored code, scans and fixes.
+- **Passwords.** Stored with PBKDF2. Repeated failures are blocked for a while, for each account.
+- **Sessions.** HTTP-only cookies, short access tokens and single-use refresh tokens. Changes need a
+  CSRF token and the right origin.
+- **GitHub tokens.** Stored encrypted and never returned. Private repositories that only the
+  server's token can read are hidden.
+- **Uploads.** ZIP paths, links, sizes and file counts are checked before anything is written.
+- **Redaction.** Secret values are masked before they are stored, logged or returned. A suggested
+  patch never contains a line with a detected secret.
+- **Limits.** File size, file count, findings and scan time are capped. Skipped files are listed.
+- **Start-up checks.** Production refuses SQLite, a missing secret key, plain HTTP, server-folder
+  scans and test commands for uploaded code.
 
-- **Read-only scanning.** Repository files are read as bytes and analyzed with regular
-  expressions. Code is never imported, executed, built or run through a shell.
-- **Containment.** A scan target is resolved with `realpath` and compared (case-normalized)
-  against every configured scan root. `..`, absolute paths outside the roots and symlink
-  escapes are rejected before discovery.
-- **Redaction.** Secret matches are masked before persistence. The raw value is not stored,
-  logged or returned by any endpoint. Snippets are additionally bounded in length.
-- **Bounded work.** File size, file count, finding count and wall-clock limits prevent
-  resource exhaustion. Skipped files are reported with reasons; nothing is silently ignored.
-- **Configuration guards.** Production startup rejects SQLite, wildcard CORS and a missing or
-  short `SECUREBOX_SECRET_KEY`.
-- **Transport and headers.** Mutating requests accept JSON only; responses are `no-store` and
-  carry `nosniff`, `no-referrer`, frame-deny and no-permissions headers.
+## Known limits
 
-## Known limitations
+- The stored project copy holds the original code, including any secrets in it. Protect that disk.
+- Email addresses are not confirmed, and there is no second factor.
+- Sign-in limits are kept in memory. They reset at a restart and do not span several API processes.
+- Checks match patterns, so they can miss problems and raise false alarms.
 
-- There is no authentication or multi-tenancy yet. Do not expose the API to untrusted users.
-- Detection is pattern-based. It is intentionally conservative but can produce false
-  positives and will miss logic flaws, taint flows and business-logic issues. AI review is a
-  later phase and is not implemented.
-- The SQLite default is for local development. Use PostgreSQL and a properly sized disk for
-  shared deployments.
-- Scan roots are an operator decision. Grant the narrowest directory that covers the
-  repositories you intend to scan, and keep the mount read-only in containers.
+## Operator checklist
 
-## Operator hardening
-
-- Set `SECUREBOX_ENVIRONMENT=production`, a unique `SECUREBOX_SECRET_KEY` of at least 32
-  characters, an explicit `SECUREBOX_CORS_ORIGINS` list and a PostgreSQL URL.
-- Run behind TLS termination with authentication in front of the API.
-- Mount scanned repositories read-only (the Compose file does this by default).
-- Keep the API container non-root (the provided image does) and apply updates promptly.
+- Follow "Put it online" in the [README](README.md).
+- Keep the API off the public internet, behind the web app.
+- Encrypt and back up the database and the project folder.
+- Close sign-up if the service is only for your team.

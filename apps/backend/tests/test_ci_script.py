@@ -146,3 +146,11 @@ def test_cli_writes_a_summary_and_rejects_a_bad_baseline(
 
 def test_cli_missing_target_returns_error_code(tmp_path: Path) -> None:
     assert securebox_ci.main(["--path", str(tmp_path / "missing")]) == 2
+
+
+def test_allowed_paths_are_reported_but_do_not_fail(vulnerable_repo: Path, tmp_path: Path) -> None:
+    output = tmp_path / "report.json"
+    arguments = ["--path", str(vulnerable_repo), "--format", "json", "--output", str(output)]
+    assert securebox_ci.main([*arguments, "--allow", "tests/*"]) == 1
+    assert securebox_ci.main([*arguments, "--allow", "app.py"]) == 0
+    assert "SECRET-AWS-ACCESS-KEY" in output.read_text(encoding="utf-8")

@@ -1,35 +1,21 @@
 import type { Metadata, Viewport } from "next";
-import { GeistSans } from "geist/font/sans";
 import { GeistMono } from "geist/font/mono";
-
-import { AppShell } from "@/components/shell/app-shell";
-import { WorkspaceProvider } from "@/providers/workspace-provider";
+import { GeistSans } from "geist/font/sans";
 
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: {
-    default: "Securebox — repository security workspace",
-    template: "%s · Securebox",
-  },
-  description:
-    "A dark-first security workspace for repository scanning, findings review and coverage reporting.",
+  title: { default: "Securebox", template: "%s · Securebox" },
+  description: "Find leaked secrets and risky code in your projects, and fix them safely.",
   robots: { index: false, follow: false },
 };
 
-export const viewport: Viewport = {
-  themeColor: "#0a0b0e",
-  colorScheme: "dark",
-};
+export const viewport: Viewport = { themeColor: "#dcdcde", viewportFit: "cover" };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" className={`dark ${GeistSans.variable} ${GeistMono.variable}`}>
-      <body>
-        <WorkspaceProvider>
-          <AppShell>{children}</AppShell>
-        </WorkspaceProvider>
-      </body>
+    <html lang="en" className={`${GeistSans.variable} ${GeistMono.variable}`}>
+      <body>{children}</body>
     </html>
   );
 }

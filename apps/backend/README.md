@@ -1,7 +1,7 @@
 # Securebox backend
 
-FastAPI service that discovers repository files, runs the secret and
-insecure-code analyzers through a LangGraph pipeline, and stores scan history.
+FastAPI service with accounts, private projects, background scans and
+suggested fixes.
 
 ## Development
 
@@ -10,6 +10,7 @@ python -m venv .venv
 source .venv/bin/activate        # Windows: .venv\Scripts\activate
 pip install -e ".[dev]"
 
+alembic upgrade head
 pytest
 ruff check .
 mypy
@@ -25,9 +26,14 @@ Settings are read from `SECUREBOX_*` environment variables and an optional
 `.env` file (the repository root `.env` is picked up when running from this
 directory). See the root `.env.example`.
 
-`SECUREBOX_SCAN_ROOTS` is a security boundary: a scan target must resolve
-inside one of those roots. Use a read-only mount in Docker so the scanner
-cannot read arbitrary host files.
+Run `alembic upgrade head` before the first start and after each update. The
+API refuses to start on an old schema.
+
+## Operator commands
+
+```bash
+python -m app.manage reset-password person@example.com
+```
 
 ## Tests
 

@@ -6,8 +6,6 @@ standards a change must meet before it is merged.
 ## Development setup
 
 ```bash
-cp .env.example .env
-
 cd apps/backend
 python -m venv .venv
 source .venv/bin/activate            # Windows: .venv\Scripts\activate
@@ -35,7 +33,7 @@ Every pull request must pass CI, which runs:
 
 - `ruff format --check .`, `ruff check .`, `mypy`, `pytest` in `apps/backend`
 - `bun run typecheck`, `bun run lint`, `bun run build` in `apps/frontend`
-- Playwright smoke tests against a real backend
+- Playwright tests of the main customer flows against a real backend
 
 Locally, run the same commands before opening a pull request. Do not disable a rule, skip a
 test or weaken an assertion to make a check pass; fix the cause.

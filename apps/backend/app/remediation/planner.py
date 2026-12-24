@@ -59,13 +59,33 @@ def _sub(pattern: str, replacement: str) -> LineFixer:
     return fix
 
 
+def _safe_yaml(line: str) -> str | None:
+    """Rewrite only a complete one-argument call: safe_load() accepts no Loader."""
+    if re.search(r"\bLoader\b", line) or line.count("(") != line.count(")"):
+        return None
+    return _sub(r"\byaml\s*\.\s*load\s*\(", "yaml.safe_load(")(line)
+
+
 LINE_FIXERS: dict[str, LineFixer] = {
     "SEC-PY-004": _sub(r"\bshell\s*=\s*True\b", "shell=False"),
-    "SEC-PY-006": _sub(r"\byaml\s*\.\s*load\s*\(", "yaml.safe_load("),
+    "SEC-PY-006": _safe_yaml,
     "SEC-PY-007": _sub(r"\bverify\s*=\s*False\b", "verify=True"),
     "SEC-PY-008": _sub(r"\bhashlib\s*\.\s*(?:md5|sha1)\s*\(", "hashlib.sha256("),
     "SEC-JS-005": _sub(r"\.innerHTML\s*=", ".textContent ="),
     "SEC-GEN-001": _sub(r"(\brejectUnauthorized\b\s*:\s*)false", r"\1true"),
+}
+
+# What a patch can change for working code. Shown with the patch.
+PATCH_CAUTIONS: dict[str, str] = {
+    "SEC-PY-004": (
+        'After you apply the patch, pass the command as a list, such as ["git", "status"]. '
+        "A command in one string stops working without the shell."
+    ),
+    "SEC-PY-006": "Check that the file holds plain data. Custom YAML tags are now refused.",
+    "SEC-PY-007": "Check the connection. A server with a self-signed certificate is now refused.",
+    "SEC-PY-008": "Hashes that you stored before no longer match. Plan how to replace them.",
+    "SEC-JS-005": "Check the page. HTML tags in this value are now shown as text.",
+    "SEC-GEN-001": "Check the connection. A server with a self-signed certificate is now refused.",
 }
 
 IMPACT_BY_CATEGORY = {
@@ -209,6 +229,8 @@ def build_proposal(
     manual_steps: list[str] = []
     if rule and rule.remediation:
         manual_steps.append(rule.remediation)
+    if change is not None and finding.rule_id in PATCH_CAUTIONS:
+        manual_steps.append(PATCH_CAUTIONS[finding.rule_id])
     if finding.category == "secret":
         manual_steps.append(
             "Revoke or rotate the credential, purge it from Git history and load it "

@@ -3,18 +3,22 @@ services:
     build:
       context: .
       dockerfile: infra/docker/backend.Dockerfile
+    # Optional: SECUREBOX_SECRET_KEY, SECUREBOX_GITHUB_CREDENTIALS_KEY and limits.
+    env_file:
+      - path: .env
+        required: false
     environment:
       SECUREBOX_ENVIRONMENT: development
       SECUREBOX_DATABASE_URL: sqlite+pysqlite:////data/securebox.db
-      SECUREBOX_SCAN_ROOTS: /workspace
+      SECUREBOX_PROJECTS_ROOT: /data/projects
+      SECUREBOX_WORKSPACE_ROOT: /data/workspaces
+      SECUREBOX_APP_ORIGIN: http://localhost:3000
       SECUREBOX_CORS_ORIGINS: http://localhost:3000
-      SECUREBOX_LOG_LEVEL: INFO
     volumes:
       - securebox-data:/data
-      # Read-only: the scanner can read repositories but never write to them.
-      - ${SECUREBOX_SCAN_PATH:-.}:/workspace:ro
-    ports:
-      - "8000:8000"
+    # The browser talks only to the web service.
+    expose:
+      - "8000"
     restart: unless-stopped
 
   web:
@@ -24,7 +28,7 @@ services:
     environment:
       SECUREBOX_API_URL: http://api:8000
     ports:
-      - "3000:3000"
+      - "127.0.0.1:3000:3000"
     depends_on:
       api:
         condition: service_healthy

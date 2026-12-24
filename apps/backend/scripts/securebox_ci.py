@@ -12,7 +12,9 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from collections.abc import Sequence
 from datetime import UTC, datetime
+from fnmatch import fnmatch
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -121,6 +123,7 @@ def blocking_findings(
     *,
     threshold: str,
     baseline: set[str] | None,
+    allowed: Sequence[str] = (),
 ) -> list[FindingModel]:
     if threshold == "none":
         return []
@@ -130,6 +133,8 @@ def blocking_findings(
         if SEVERITY_RANK.get(finding.severity, 0) < minimum:
             continue
         if baseline is not None and finding.fingerprint in baseline:
+            continue
+        if any(fnmatch(finding.path, pattern) for pattern in allowed):
             continue
         blocking.append(finding)
     return blocking
@@ -153,6 +158,7 @@ def summary_markdown(
     *,
     threshold: str,
     baseline: set[str] | None,
+    allowed: Sequence[str] = (),
 ) -> str:
     counts = scan.severity_counts or {}
     lines = [
@@ -164,6 +170,7 @@ def summary_markdown(
         f"- **Findings:** {scan.findings_count}",
         f"- **Fail threshold:** {threshold}",
         f"- **Baseline:** {'yes' if baseline is not None else 'no'}",
+        f"- **Reported but not blocking:** {', '.join(f'`{item}`' for item in allowed) or 'none'}",
         "",
         "| Severity | Count |",
         "|---|---:|",
@@ -199,6 +206,13 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--baseline",
         default=None,
         help="Earlier JSON or SARIF report. Only findings missing from it can fail the job.",
+    )
+    parser.add_argument(
+        "--allow",
+        action="append",
+        default=[],
+        metavar="GLOB",
+        help="Findings in these paths stay in the report but do not fail the job. Repeatable.",
     )
     parser.add_argument("--summary", default=None, help="Append a Markdown summary to this file.")
     parser.add_argument("--label", default="CI scan")
@@ -237,8 +251,12 @@ def main(argv: list[str] | None = None) -> int:
         output.parent.mkdir(parents=True, exist_ok=True)
         output.write_text(body + ("\n" if not body.endswith("\n") else ""), encoding="utf-8")
 
-    blocking = blocking_findings(scan, threshold=args.fail_on, baseline=baseline)
-    summary = summary_markdown(scan, blocking, threshold=args.fail_on, baseline=baseline)
+    blocking = blocking_findings(
+        scan, threshold=args.fail_on, baseline=baseline, allowed=args.allow
+    )
+    summary = summary_markdown(
+        scan, blocking, threshold=args.fail_on, baseline=baseline, allowed=args.allow
+    )
     if args.summary:
         summary_path = Path(args.summary)
         summary_path.parent.mkdir(parents=True, exist_ok=True)

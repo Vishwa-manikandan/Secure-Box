@@ -3,118 +3,59 @@
 @tailwind utilities;
 
 @layer base {
-  :root {
-    --background: 220 16% 4%;
-    --foreground: 220 14% 92%;
-    --surface: 220 14% 6%;
-    --surface-elevated: 220 13% 9%;
-    --card: 220 14% 6%;
-    --card-foreground: 220 14% 92%;
-    --muted: 220 12% 12%;
-    --muted-foreground: 220 9% 58%;
-    --border: 220 12% 15%;
-    --input: 220 12% 18%;
-    --ring: 156 64% 48%;
-    --primary: 156 62% 52%;
-    --primary-foreground: 160 44% 5%;
-    --destructive: 0 72% 58%;
-    --destructive-foreground: 0 0% 100%;
-    --radius: 0.5rem;
-  }
-
-  * {
-    @apply border-border;
-  }
-
   html {
-    color-scheme: dark;
+    color-scheme: light;
   }
-
   body {
-    @apply bg-background text-foreground antialiased;
-    font-feature-settings: "cv11", "ss01";
-    text-rendering: optimizeLegibility;
+    @apply bg-canvas font-sans text-sm text-ink antialiased;
   }
-
-  ::selection {
-    background: hsl(var(--primary) / 0.24);
-  }
-
-  a {
-    @apply underline-offset-4;
-  }
-
   :focus-visible {
-    outline: none;
+    outline: 2px solid #111214;
+    outline-offset: 2px;
   }
-
-  * {
-    scrollbar-width: thin;
-    scrollbar-color: hsl(var(--border)) transparent;
-  }
-
-  *::-webkit-scrollbar {
-    width: 8px;
-    height: 8px;
-  }
-
-  *::-webkit-scrollbar-thumb {
-    background: hsl(var(--border));
-    border-radius: 9999px;
-  }
-
-  *::-webkit-scrollbar-track {
-    background: transparent;
+  h1,
+  h2,
+  h3 {
+    text-wrap: balance;
   }
 }
 
 @layer components {
-  .skip-link {
-    @apply sr-only;
+  .card {
+    @apply rounded-card border border-white bg-card shadow-card;
   }
-
-  .skip-link:focus {
-    @apply fixed left-4 top-4 z-[100] inline-flex h-9 items-center rounded-md border border-primary/40 bg-surface px-3 text-sm font-medium text-foreground no-underline;
+  .tile {
+    @apply rounded-[20px] bg-white shadow-pill;
   }
-
-  .nav-item {
-    @apply flex h-8 items-center gap-2.5 rounded-md px-2.5 text-[13px] font-medium text-muted-foreground no-underline transition-colors duration-100 hover:bg-white/[0.04] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60;
+  .field {
+    @apply h-11 w-full rounded-2xl border border-line bg-white px-4 text-sm text-ink placeholder:text-muted/70 focus:border-ink focus:outline-none;
   }
-
-  .nav-item-active {
-    @apply bg-white/[0.06] text-foreground;
+  .label {
+    @apply mb-1.5 block text-[13px] font-medium text-ink;
   }
-
-  .text-micro {
-    @apply text-[11px] leading-4;
+  .surface-green {
+    background:
+      radial-gradient(90% 80% at 12% 6%, #dcef9c 0%, rgba(220, 239, 156, 0) 62%),
+      linear-gradient(150deg, #8fd05e 0%, #3da850 48%, #0f8a3c 100%);
   }
-}
-
-@layer utilities {
-  .text-balance {
-    text-wrap: balance;
+  .surface-orange {
+    background:
+      radial-gradient(80% 70% at 10% 6%, #e8cfd6 0%, rgba(232, 207, 214, 0) 60%),
+      linear-gradient(150deg, #f3a26a 0%, #ee6a24 50%, #d94a05 100%);
   }
-
-  .panel {
-    @apply rounded-lg border border-border bg-surface;
-  }
-
-  .hairline {
-    @apply border-border/70;
+  .surface-slate {
+    background:
+      radial-gradient(90% 80% at 12% 6%, #d9dbe3 0%, rgba(217, 219, 227, 0) 62%),
+      linear-gradient(150deg, #a3a7b3 0%, #6d717d 55%, #50535d 100%);
   }
 }
 
-/* Preferences: compact tables and reduced motion, applied to <html>. */
-[data-density="compact"] table[data-dense="true"] td {
-  padding-top: 0.4rem;
-  padding-bottom: 0.4rem;
-}
-
-[data-reduce-motion="true"] *,
-[data-reduce-motion="true"] *::before,
-[data-reduce-motion="true"] *::after {
-  animation-duration: 0.01ms !important;
-  animation-iteration-count: 1 !important;
-  transition-duration: 0.01ms !important;
-  scroll-behavior: auto !important;
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
 }

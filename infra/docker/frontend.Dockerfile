@@ -7,7 +7,8 @@ RUN bun install --frozen-lockfile
 
 FROM oven/bun:1.2-alpine AS builder
 WORKDIR /app
-ENV NEXT_TELEMETRY_DISABLED=1
+ENV NEXT_TELEMETRY_DISABLED=1 \
+    NEXT_OUTPUT=standalone
 COPY --from=deps /app/node_modules ./node_modules
 COPY apps/frontend/ ./
 RUN bun run build

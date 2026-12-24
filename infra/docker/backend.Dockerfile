@@ -18,12 +18,13 @@ RUN pip install --no-cache-dir .
 COPY apps/backend/alembic.ini ./
 COPY apps/backend/migrations ./migrations
 
-RUN mkdir -p /data /workspace && chown -R securebox:securebox /data /workspace /app
+RUN mkdir -p /data && chown -R securebox:securebox /data /app
 
 USER securebox
 
 ENV SECUREBOX_DATABASE_URL=sqlite+pysqlite:////data/securebox.db \
-    SECUREBOX_SCAN_ROOTS=/workspace \
+    SECUREBOX_PROJECTS_ROOT=/data/projects \
+    SECUREBOX_WORKSPACE_ROOT=/data/workspaces \
     SECUREBOX_CORS_ORIGINS=http://localhost:3000
 
 EXPOSE 8000

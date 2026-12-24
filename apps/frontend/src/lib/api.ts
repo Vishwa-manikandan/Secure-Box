@@ -1,4 +1,30 @@
+/** Types shared by server and browser code. They mirror the API schemas. */
+
 export type Severity = "critical" | "high" | "medium" | "low" | "info";
+export const SEVERITIES: Severity[] = ["critical", "high", "medium", "low", "info"];
+export type SeverityCounts = Partial<Record<Severity, number>>;
+
+export interface User {
+  id: number;
+  email: string | null;
+  display_name: string | null;
+  created_at: string;
+}
+
+export interface AuthOptions {
+  registration_enabled: boolean;
+  password_min_length: number;
+  github_enabled: boolean;
+  private_repositories: boolean;
+  local_scan_enabled: boolean;
+  max_upload_bytes: number;
+}
+
+export interface GitHubConnection {
+  connected: boolean;
+  login: string | null;
+  available: boolean;
+}
 
 export interface Finding {
   rule_id: string;
@@ -8,8 +34,6 @@ export interface Finding {
   path: string;
   line: number;
   column: number;
-  end_line?: number | null;
-  end_column?: number | null;
   snippet: string;
   fingerprint: string;
   confidence: number;
@@ -17,55 +41,38 @@ export interface Finding {
   remediation: string;
 }
 
-export interface InventoryEntry {
-  path: string;
-  size: number;
-  language: string;
-}
-
-export interface SkipEntry {
-  path: string;
-  reason: string;
-  size?: number;
-}
-
 export interface Coverage {
   files_discovered: number;
   files_scanned: number;
   files_skipped: number;
   bytes_scanned: number;
-  skipped: SkipEntry[];
+  skipped: { path: string; reason: string; size: number | null }[];
   skipped_counts: Record<string, number>;
   ignored_directories: string[];
-  inventory?: InventoryEntry[];
-  files_by_language?: Record<string, number>;
-  inventory_truncated?: boolean;
   truncated: boolean;
   notes: string[];
 }
 
+export type ScanStatus = "queued" | "running" | "completed" | "failed" | "cancelled";
+
 export interface ScanSummary {
   id: string;
+  project_id: number | null;
   label: string | null;
   target: string;
   target_name: string;
-  status: string;
+  status: ScanStatus;
+  commit_sha: string | null;
+  branch: string | null;
   created_at: string;
-  queued_at?: string | null;
-  started_at?: string | null;
-  commit_sha?: string | null;
-  branch?: string | null;
-  cancel_requested_at?: string | null;
-  cancelled_at?: string | null;
   completed_at: string | null;
-  error?: string | null;
-  error_code?: string | null;
+  error: string | null;
   duration_ms: number;
   files_discovered: number;
   files_scanned: number;
   files_skipped: number;
   findings_count: number;
-  severity_counts: Record<string, number>;
+  severity_counts: SeverityCounts;
 }
 
 export interface ScanDetail extends ScanSummary {
@@ -73,19 +80,9 @@ export interface ScanDetail extends ScanSummary {
   coverage: Coverage;
 }
 
-export interface ScanHistory {
-  items: ScanSummary[];
+export interface Page<T> {
+  items: T[];
   total: number;
-  limit: number;
-  offset: number;
-}
-
-export interface ComparisonCounts {
-  new: number;
-  fixed: number;
-  reopened: number;
-  unchanged: number;
-  net_change: number;
 }
 
 export interface ComparisonFinding {
@@ -94,55 +91,26 @@ export interface ComparisonFinding {
   severity: Severity;
   path: string;
   line: number;
-  snippet: string;
-  previously_seen_in?: string;
 }
 
 export interface ScanComparison {
-  base: { scan_id: string; label: string | null; created_at: string | null };
-  head: { scan_id: string; label: string | null; created_at: string | null };
-  counts: ComparisonCounts;
+  base: { scan_id: string; created_at: string | null };
+  counts: { new: number; fixed: number; reopened: number; unchanged: number };
   new: ComparisonFinding[];
   fixed: ComparisonFinding[];
   reopened: ComparisonFinding[];
-  unchanged: ComparisonFinding[];
-  truncated: boolean;
 }
 
 export interface Project {
   id: number;
   name: string;
-  source_type: string;
-  repository_path: string;
+  source_type: "github" | "upload" | "local";
   repository_name: string | null;
   default_branch: string | null;
-  external_id: string | null;
   last_commit_sha: string | null;
   last_synced_at: string | null;
   last_sync_error: string | null;
   created_at: string;
-  updated_at: string;
-}
-
-export interface ProjectList {
-  items: Project[];
-  total: number;
-}
-
-export interface RepositorySnapshot {
-  owner: string;
-  name: string;
-  full_name: string;
-  ref: string;
-  commit_sha: string;
-  files: number;
-  bytes: number;
-}
-
-export interface ProjectImportResult {
-  project: Project;
-  repository: RepositorySnapshot;
-  scan: ScanSummary | null;
 }
 
 export interface Rule {
@@ -154,60 +122,108 @@ export interface Rule {
   remediation: string;
   cwe: string | null;
   fileGlobs: string[];
-  confidence?: number;
 }
 
-export interface RuleCatalog {
-  total: number;
-  rules: Rule[];
+export type FixStatus =
+  | "proposed"
+  | "approved"
+  | "applied"
+  | "verified"
+  | "rolled_back"
+  | "failed";
+
+export interface Fix {
+  id: string;
+  scan_id: string;
+  title: string;
+  severity: Severity;
+  project_name: string;
+  fingerprint: string;
+  rule_id: string;
+  path: string;
+  status: FixStatus;
+  explanation: string;
+  impact: string;
+  patch: string | null;
+  manual_steps: string[];
+  generated_by: string;
+  verification: {
+    passed?: boolean;
+    remainingFindings?: string[];
+    testsRun?: boolean;
+    testExitCode?: number | null;
+  };
+  error: string | null;
+  created_at: string;
+  verified_at: string | null;
 }
 
-const API_BASE = process.env.SECUREBOX_API_URL ?? "http://127.0.0.1:8000";
-
-type ApiResult<T> =
-  | { data: T; error: null; status: number }
-  | { data: null; error: string; status: number };
-
-export async function fetchApi<T>(path: string): Promise<ApiResult<T>> {
-  try {
-    const response = await fetch(`${API_BASE}/api/v1${path}`, {
-      cache: "no-store",
-      headers: { Accept: "application/json" },
-    });
-    if (!response.ok) {
-      return {
-        data: null,
-        error: `Backend responded with HTTP ${response.status}.`,
-        status: response.status,
-      };
-    }
-    return { data: (await response.json()) as T, error: null, status: response.status };
-  } catch {
-    return {
-      data: null,
-      error: `Cannot reach the Securebox API at ${API_BASE}. Is the backend running?`,
-      status: 0,
-    };
-  }
+export interface Overview {
+  score: number | null;
+  score_change: number | null;
+  open_findings: SeverityCounts;
+  open_total: number;
+  projects_total: number;
+  projects: {
+    id: number;
+    name: string;
+    source_type: string;
+    score: number | null;
+    findings_count: number | null;
+    severity_counts: SeverityCounts;
+    last_scan_id: string | null;
+    last_scan_at: string | null;
+  }[];
+  pending_fixes: Fix[];
+  pending_fixes_total: number;
+  priorities: {
+    scan_id: string;
+    fingerprint: string;
+    title: string;
+    severity: Severity;
+    path: string;
+    line: number;
+    project_name: string;
+    fix_id: string | null;
+    fix_status: FixStatus | null;
+  }[];
+  activity: {
+    id: string;
+    label: string;
+    status: ScanStatus;
+    created_at: string;
+    findings_count: number;
+  }[];
+  latest_scan: ScanSummary | null;
 }
 
-export function formatDate(value: string | null): string {
-  if (!value) return "—";
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-  return new Intl.DateTimeFormat("en", {
-    dateStyle: "medium",
-    timeStyle: "short",
-  }).format(date);
+export function isActive(status: ScanStatus): boolean {
+  return status === "queued" || status === "running";
+}
+
+export function activeIds(scans: ScanSummary[]): string[] {
+  return scans.filter((scan) => isActive(scan.status)).map((scan) => scan.id);
+}
+
+export function plural(count: number, one: string, many = `${one}s`): string {
+  return `${count.toLocaleString("en")} ${count === 1 ? one : many}`;
 }
 
 export function formatDuration(ms: number): string {
   if (ms < 1000) return `${ms} ms`;
-  return `${(ms / 1000).toFixed(1)} s`;
+  if (ms < 60_000) return `${(ms / 1000).toFixed(1)} s`;
+  return `${Math.floor(ms / 60_000)} min ${Math.round((ms % 60_000) / 1000)} s`;
 }
 
 export function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  if (bytes < 1024 ** 2) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / 1024 ** 2).toFixed(1)} MB`;
+}
+
+/** Only allow redirects to paths of this app. */
+export function safeNext(value: string | null | undefined): string {
+  if (!value || !value.startsWith("/") || /^\/[/\\]/.test(value)) return "/";
+  if (/^\/(login|register|session)\b/.test(value)) return "/";
+  return value;
 }
