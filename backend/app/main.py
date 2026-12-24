@@ -1,26 +1,53 @@
-from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse
-from backend.app.api.v1 import projects, scans, reports, github
-from backend.app.core.config import settings
 import logging
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI, Request
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+
+from app.api.v1 import findings, github, projects, reports, scans
+from app.core.config import settings
+from app.database.session import engine
+from app.models.all_models import Base
+from app.services.scan_service import fail_interrupted_scans
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("securebox")
 
-app = FastAPI(title="Securebox API", version="1.0.0")
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    async with engine.begin() as connection:
+        await connection.run_sync(Base.metadata.create_all)
+    await fail_interrupted_scans()
+    yield
+    await engine.dispose()
+
+
+app = FastAPI(title="Securebox API", version="1.0.0", lifespan=lifespan)
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=settings.CORS_ORIGINS,
+    allow_methods=["GET", "POST", "PATCH", "DELETE"],
+    allow_headers=["Content-Type", "X-GitHub-Token"],
+)
+
 
 @app.exception_handler(Exception)
 async def global_exception_handler(request: Request, exc: Exception):
-    logger.error(f"Unhandled error: {str(exc)}", exc_info=True)
+    logger.error("Unhandled error", exc_info=exc)
     return JSONResponse(status_code=500, content={"detail": "Internal server error"})
 
-app.include_router(projects.router, prefix=settings.API_V1_STR)
-app.include_router(scans.router, prefix=settings.API_V1_STR)
-app.include_router(reports.router, prefix=settings.API_V1_STR)
-app.include_router(github.router, prefix=settings.API_V1_STR)
+
+for module in (projects, scans, findings, reports, github):
+    app.include_router(module.router, prefix=settings.API_V1_STR)
+
 
 @app.get("/")
-async def root(): return {"message": "Securebox API Active"}
+async def root():
+    return {"message": "Securebox API Active"}
+
 
 @app.get("/health")
-async def health(): return {"status": "healthy"}
+async def health():
+    return {"status": "healthy"}

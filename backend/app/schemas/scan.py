@@ -1,28 +1,24 @@
+from typing import Literal, Optional
+
 from pydantic import BaseModel, ConfigDict
-from datetime import datetime
-from typing import Optional
-from enum import Enum
 
-class ScanStatus(str, Enum):
-    PENDING = 'pending'
-    RUNNING = 'running'
-    COMPLETED = 'completed'
-    FAILED = 'failed'
-    CANCELLED = 'cancelled'
+from app.models.all_models import ScanStatus
+from app.schemas.common import UTCDatetime
 
-class ScanBase(BaseModel):
-    scan_type: str
 
-class ScanCreate(ScanBase):
+class ScanCreate(BaseModel):
     project_id: int
+    scan_type: Literal["repository_full"] = "repository_full"
 
-class ScanResponse(ScanBase):
+
+class ScanResponse(BaseModel):
     id: int
     project_id: int
+    scan_type: str
     status: ScanStatus
-    started_at: Optional[datetime]
-    completed_at: Optional[datetime]
+    started_at: Optional[UTCDatetime]
+    completed_at: Optional[UTCDatetime]
     coverage: Optional[float]
     summary: Optional[str]
-    created_at: datetime
+    created_at: UTCDatetime
     model_config = ConfigDict(from_attributes=True)

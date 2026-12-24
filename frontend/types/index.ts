@@ -11,19 +11,31 @@ export interface SecurityMetric {
 }
 
 export interface Finding {
-  id: string;
-  repositoryId: string;
+  id: number;
+  repositoryId: number;
+  repository: string;
   title: string;
   severity: Severity;
   file: string;
   line: number;
   description: string;
+  /** The secret, masked by the API. */
+  evidence: string | null;
   status: 'Open' | 'Fixed' | 'Ignored';
 }
 
+export interface Scan {
+  status: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled';
+  /** ISO time the scan ended, if it has. */
+  completedAt: string | null;
+  summary: string | null;
+}
+
 export interface Repository {
-  id: string;
+  id: number;
   name: string;
-  lastScan: string;
   finish: CardFinish;
+  lastScan: Scan | null;
+  /** Whether any scan has completed, so that a count of findings means something. */
+  scanned: boolean;
 }

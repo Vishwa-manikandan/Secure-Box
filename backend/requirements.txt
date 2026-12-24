@@ -2,8 +2,9 @@ fastapi
 uvicorn[standard]
 pydantic
 pydantic-settings
-sqlalchemy
+sqlalchemy[asyncio]
 aiosqlite
+httpx
 langgraph
 langchain
 langchain-openai

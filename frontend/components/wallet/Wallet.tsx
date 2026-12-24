@@ -72,16 +72,18 @@ export const Wallet = ({ cards, value, label, selectedId, onSelect }: WalletProp
             <p className="wallet-value">{value}</p>
             <p className="wallet-label">{label}</p>
           </div>
-          <button
-            type="button"
-            className="wallet-tab"
-            aria-expanded={open}
-            aria-label={open ? 'Tuck cards in' : 'Pull cards out'}
-            title={open ? 'Tuck cards in' : 'Pull cards out'}
-            onClick={() => setOpen(!open)}
-          >
-            {open ? <ChevronDown className="w-4 h-4" /> : <ChevronUp className="w-4 h-4" />}
-          </button>
+          {cards.length > 0 && (
+            <button
+              type="button"
+              className="wallet-tab"
+              aria-expanded={open}
+              aria-label={open ? 'Tuck cards in' : 'Pull cards out'}
+              title={open ? 'Tuck cards in' : 'Pull cards out'}
+              onClick={() => setOpen(!open)}
+            >
+              {open ? <ChevronDown className="w-4 h-4" /> : <ChevronUp className="w-4 h-4" />}
+            </button>
+          )}
         </div>
       </div>
     </div>
