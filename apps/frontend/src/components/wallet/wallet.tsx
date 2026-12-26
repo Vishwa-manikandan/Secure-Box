@@ -5,8 +5,8 @@ import Link from "next/link";
 import { ArrowRight, ChevronDown, ChevronUp } from "lucide-react";
 
 import { Time } from "@/components/ui/time";
-import { FINISH_CLASS, type CardFinish } from "@/components/wallet/finish";
-import { plural, type Overview } from "@/lib/api";
+import { FINISH_CLASS, finishOf } from "@/components/wallet/finish";
+import { plural, type OverviewProject } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
 const CLOSED_POCKET =
@@ -15,15 +15,13 @@ const CLOSED_POCKET =
 const POCKET =
   "M3 32 Q3 3 32 3 H112 C158 3 164 36 220 36 C276 36 282 3 328 3 H408 Q437 3 437 32 V204 Q437 233 408 233 H276 Q266 233 264 222 L262 212 Q260 200 248 200 H192 Q180 200 178 212 L176 222 Q174 233 164 233 H32 Q3 233 3 204 Z";
 
-type WalletProject = Overview["projects"][number] & { finish: CardFinish };
-
 /** The projects as cards in a pocket that shows how many findings are open. */
 export function Wallet({
   projects,
   projectsTotal,
   openTotal,
 }: {
-  projects: WalletProject[];
+  projects: OverviewProject[];
   projectsTotal: number;
   /** Null until a scan has finished. */
   openTotal: number | null;
@@ -34,7 +32,8 @@ export function Wallet({
 
   const selected = projects.find((project) => project.id === selectedId);
   const total = selected ? selected.findings_count : openTotal;
-  const isRaised = (project: WalletProject) => open || project.id === selected?.id;
+  const value = projects.length === 0 ? "0" : (total?.toLocaleString("en") ?? "–");
+  const isRaised = (project: OverviewProject) => open || project.id === selected?.id;
 
   return (
     <section aria-label="Projects" className="wallet-frame">
@@ -51,7 +50,7 @@ export function Wallet({
           <button
             key={project.id}
             type="button"
-            className={cn("wallet-card", FINISH_CLASS[project.finish])}
+            className={cn("wallet-card", FINISH_CLASS[finishOf(project)])}
             style={
               {
                 "--row": row,
@@ -65,7 +64,7 @@ export function Wallet({
             <span className="wallet-card-top">
               <span className="truncate">{project.name}</span>
               <span className="tabular-nums">
-                {project.findings_count ?? <span aria-hidden>–</span>}
+                {project.findings_count?.toLocaleString("en") ?? <span aria-hidden>–</span>}
                 {project.findings_count === null ? null : (
                   <span className="sr-only">
                     {project.findings_count === 1 ? " open finding" : " open findings"}
@@ -99,7 +98,7 @@ export function Wallet({
             <path d={projects.length > 0 ? POCKET : CLOSED_POCKET} fill={`url(#${gradient})`} stroke="#c4c5cb" strokeWidth="6" />
           </svg>
           <div className="wallet-total" aria-live="polite">
-            <p className="wallet-value">{projects.length === 0 ? "0" : (total?.toLocaleString("en") ?? "–")}</p>
+            <p className="wallet-value" data-long={value.length > 5}>{value}</p>
             <p className="wallet-label">
               {projects.length === 0
                 ? "Your projects will sit here as cards"

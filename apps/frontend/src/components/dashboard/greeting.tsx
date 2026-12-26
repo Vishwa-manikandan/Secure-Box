@@ -12,8 +12,10 @@ export function Greeting({ name }: { name: string }) {
         {now?.toLocaleDateString("en", { weekday: "long", day: "numeric", month: "long" }) ??
           "\u00a0"}
       </p>
-      <h1 className="truncate text-[26px] font-light leading-tight tracking-[-0.045em] min-[430px]:text-[32px] sm:text-[42px]">
-        {now ? `Good ${part}` : "Hello"}, {name}
+      <h1 className="line-clamp-2 text-[22px] font-light leading-tight tracking-[-0.04em] [overflow-wrap:anywhere] min-[430px]:text-[30px] sm:line-clamp-1 sm:text-[42px]">
+        <span className={now ? undefined : "invisible"}>
+          Good {part}, {name}
+        </span>
       </h1>
     </div>
   );

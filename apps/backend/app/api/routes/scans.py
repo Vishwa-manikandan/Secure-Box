@@ -2,16 +2,18 @@
 
 from __future__ import annotations
 
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Query, Response, status
 
 from app.api.deps import RunnerDep, SessionDep, SettingsDep, UserDep
 from app.db.models import Scan
 from app.schemas import (
+    FindingPage,
     ScanComparisonOut,
     ScanDetail,
     ScanHistory,
+    ScanReport,
     ScanRequest,
     ScanSummary,
 )
@@ -22,7 +24,7 @@ from app.services.scans import ScanService
 router = APIRouter(prefix="/scans", tags=["scans"])
 
 
-def _service(
+async def _service(
     session: SessionDep, settings: SettingsDep, runner: RunnerDep, user: UserDep
 ) -> ScanService:
     return ScanService(session, settings, runner, owner_id=user.id)
@@ -111,6 +113,27 @@ def compare_scan(
 ) -> dict[str, object]:
     payload = ComparisonService(session, owner_id=user.id).compare(scan_id, base_scan_id)
     return payload
+
+
+@router.get("/{scan_id}/summary", response_model=ScanReport)
+def get_scan_summary(scan_id: str, service: ServiceDep) -> Scan:
+    return service.get(scan_id)
+
+
+@router.get("/{scan_id}/findings", response_model=FindingPage)
+def list_findings(
+    scan_id: str,
+    service: ServiceDep,
+    severity: Literal["all", "urgent", "critical", "high", "medium", "low", "info"] = "all",
+    q: str = Query(default="", max_length=200),
+    fingerprint: str | None = Query(default=None, max_length=32),
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+) -> FindingPage:
+    rows, total = service.findings(
+        scan_id, severity=severity, query=q, fingerprint=fingerprint, limit=limit, offset=offset
+    )
+    return FindingPage.model_validate({"items": rows, "total": total}, from_attributes=True)
 
 
 @router.get("/{scan_id}", response_model=ScanDetail)

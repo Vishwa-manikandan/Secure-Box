@@ -99,6 +99,21 @@ class ScanDetail(ScanSummary):
     coverage: CoverageOut
 
 
+class ScanReport(ScanSummary):
+    """A scan without its findings, which can be thousands."""
+
+    coverage: CoverageOut
+
+
+class FindingRow(FindingOut):
+    id: int
+
+
+class FindingPage(BaseModel):
+    items: list[FindingRow]
+    total: int
+
+
 class ScanHistory(BaseModel):
     items: list[ScanSummary]
     total: int

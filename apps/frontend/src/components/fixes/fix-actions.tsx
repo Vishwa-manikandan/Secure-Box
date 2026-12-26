@@ -18,19 +18,32 @@ async function approveAndCheck(id: string, approved = false): Promise<Fix> {
 export function ApproveButton({ id }: { id: string }) {
   const router = useRouter();
   const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function approve() {
+    setPending(true);
+    setError(null);
+    try {
+      await approveAndCheck(id);
+      router.push(`/fixes/${id}`);
+    } catch (reason) {
+      setError(messageOf(reason));
+      setPending(false);
+    }
+  }
+
   return (
-    <Button
-      disabled={pending}
-      onClick={async () => {
-        setPending(true);
-        // The fix page shows the result, including a failure.
-        await approveAndCheck(id).catch(() => undefined);
-        router.push(`/fixes/${id}`);
-      }}
-    >
-      {pending ? <Loader2 className="animate-spin" aria-hidden /> : null}
-      Approve
-    </Button>
+    <>
+      <Button disabled={pending} onClick={approve}>
+        {pending ? <Loader2 className="animate-spin" aria-hidden /> : null}
+        Approve
+      </Button>
+      {error ? (
+        <div className="order-last col-span-2">
+          <Notice>{error}</Notice>
+        </div>
+      ) : null}
+    </>
   );
 }
 

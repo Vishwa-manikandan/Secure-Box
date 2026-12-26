@@ -55,7 +55,7 @@ export function Notifications({ attention }: { attention: boolean }) {
               <FixPill status={fix.status} />
             </Link>
           ))}
-          {overview?.activity.slice(0, 5).map((scan) => (
+          {overview?.activity.map((scan) => (
             <Link key={scan.id} href={`/scans/${scan.id}`} onClick={() => setOpen(false)} className={row}>
               <span className="min-w-0 flex-1">
                 <span className="block truncate font-medium">{scan.label}</span>

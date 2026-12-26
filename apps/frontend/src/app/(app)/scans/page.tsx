@@ -1,10 +1,9 @@
-import Link from "next/link";
 import { ScanLine } from "lucide-react";
 
 import { AutoRefresh } from "@/components/auto-refresh";
 import { AddProject } from "@/components/projects/add-project";
 import { ScanList } from "@/components/scans/scan-list";
-import { buttonVariants } from "@/components/ui/button";
+import { Pager, pageNumber } from "@/components/ui/pager";
 import { Empty, PageTitle, Unavailable } from "@/components/ui/primitives";
 import { isActive, plural, type AuthOptions, type Page, type ScanSummary } from "@/lib/api";
 import { fetchApi } from "@/lib/server";
@@ -17,15 +16,13 @@ export default async function ScansPage({
 }: {
   searchParams: Promise<{ page?: string }>;
 }) {
-  const page = Math.max(1, Number.parseInt((await searchParams).page ?? "1", 10) || 1);
+  const page = pageNumber((await searchParams).page);
   const [scans, options] = await Promise.all([
     fetchApi<Page<ScanSummary>>(`/scans?limit=${SIZE}&offset=${(page - 1) * SIZE}`),
     fetchApi<AuthOptions>("/auth/options"),
   ]);
   if (!scans.data) return <Unavailable message={scans.error} />;
   const { items, total } = scans.data;
-  const pages = Math.max(1, Math.ceil(total / SIZE));
-  const link = buttonVariants({ variant: "light", size: "sm" });
 
   return (
     <>
@@ -42,15 +39,7 @@ export default async function ScansPage({
           <ScanList scans={items} />
         )}
       </section>
-      {pages > 1 ? (
-        <nav aria-label="Pages" className="mt-4 flex items-center justify-center gap-3">
-          {page > 1 ? <Link className={link} href={`/scans?page=${page - 1}`}>Newer</Link> : null}
-          <span className="text-muted">
-            {page} of {pages}
-          </span>
-          {page < pages ? <Link className={link} href={`/scans?page=${page + 1}`}>Older</Link> : null}
-        </nav>
-      ) : null}
+      <Pager page={page} size={SIZE} total={total} path="/scans" />
     </>
   );
 }

@@ -29,7 +29,7 @@ from app.services.scans import ScanService
 router = APIRouter(prefix="/projects", tags=["projects"])
 
 
-def _projects(
+async def _projects(
     session: SessionDep, settings: SettingsDep, runner: RunnerDep, user: UserDep
 ) -> ProjectService:
     return ProjectService(
@@ -40,7 +40,7 @@ def _projects(
     )
 
 
-def _github(
+async def _github(
     session: SessionDep,
     settings: SettingsDep,
     runner: RunnerDep,
@@ -65,8 +65,9 @@ def list_projects(
     service: ProjectsDep,
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
+    q: str = Query(default="", max_length=200),
 ) -> ProjectList:
-    rows, total = service.list(limit=limit, offset=offset)
+    rows, total = service.list(limit=limit, offset=offset, query=q)
     return ProjectList(items=[ProjectOut.model_validate(row) for row in rows], total=total)
 
 

@@ -2,27 +2,35 @@ import Link from "next/link";
 import { ChevronRight, Wrench } from "lucide-react";
 
 import { Empty, FixPill, PageTitle, SeverityPill, Unavailable } from "@/components/ui/primitives";
+import { Pager, pageNumber } from "@/components/ui/pager";
 import { Time } from "@/components/ui/time";
 import { plural, type Fix, type Page } from "@/lib/api";
 import { fetchApi } from "@/lib/server";
 
 export const metadata = { title: "Fixes" };
 
-export default async function FixesPage() {
-  const result = await fetchApi<Page<Fix>>("/remediations?limit=100");
+const SIZE = 25;
+
+export default async function FixesPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ page?: string }>;
+}) {
+  const page = pageNumber((await searchParams).page);
+  const result = await fetchApi<Page<Fix>>(
+    `/remediations?limit=${SIZE}&offset=${(page - 1) * SIZE}`,
+  );
   if (!result.data) return <Unavailable message={result.error} />;
   const { items, total } = result.data;
   return (
     <>
       <PageTitle
         title="Fixes"
-        description={
-          total > items.length ? `Newest ${items.length} of ${total}` : plural(total, "suggested fix", "suggested fixes")
-        }
+        description={`${plural(total, "suggested fix", "suggested fixes")}${total > 1 ? ", newest first" : ""}`}
       />
       <section className="card px-5 py-2 sm:px-6">
         {items.length === 0 ? (
-          <Empty icon={Wrench} title="No fixes yet">
+          <Empty icon={Wrench} title={total > 0 ? "No more fixes" : "No fixes yet"}>
             Open a scan and press Fix on a finding. Securebox suggests a change, or the steps to
             take when no safe automatic change exists.
           </Empty>
@@ -37,8 +45,8 @@ export default async function FixesPage() {
                   <span className="min-w-0 flex-1">
                     <span className="block truncate font-medium">{fix.title}</span>
                     <span className="block truncate text-xs text-muted">
-                      {fix.project_name} · {fix.path} ·{" "}
-                      <Time value={fix.created_at} style="relative" />
+                      <Time value={fix.created_at} style="relative" /> · {fix.project_name} ·{" "}
+                      {fix.path}
                     </span>
                   </span>
                   <span className="hidden sm:block">
@@ -52,6 +60,7 @@ export default async function FixesPage() {
           </ul>
         )}
       </section>
+      <Pager page={page} size={SIZE} total={total} path="/fixes" />
     </>
   );
 }

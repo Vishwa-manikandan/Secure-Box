@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { FolderGit2, ScanLine, Search as SearchIcon, ShieldCheck, type LucideIcon } from "lucide-react";
 
 import { NAV } from "@/components/shell/nav";
@@ -19,6 +19,22 @@ interface Entry {
   icon: LucideIcon;
 }
 
+const RESULTS = 12;
+const PROJECTS = 200;
+const TYPING_PAUSE_MS = 200;
+// Making a new formatter for every row is slow.
+const WHEN = new Intl.DateTimeFormat("en", { dateStyle: "medium", timeStyle: "short" });
+
+function projectEntry(project: Project): Entry {
+  return {
+    key: `project-${project.id}`,
+    href: `/projects/${project.id}`,
+    title: project.name,
+    note: project.repository_name ?? "Uploaded project",
+    icon: FolderGit2,
+  };
+}
+
 const PAGES: Entry[] = NAV.map((item) => ({
   key: `page-${item.href}`,
   href: item.href,
@@ -27,11 +43,46 @@ const PAGES: Entry[] = NAV.map((item) => ({
   icon: item.icon,
 }));
 
+const Result = memo(function Result({
+  entry,
+  index,
+  active,
+  onPick,
+  onPoint,
+}: {
+  entry: Entry;
+  index: number;
+  active: boolean;
+  onPick: (entry: Entry) => void;
+  onPoint: (index: number) => void;
+}) {
+  return (
+    <li
+      id={`result-${index}`}
+      role="option"
+      aria-selected={active}
+      onClick={() => onPick(entry)}
+      onMouseMove={() => onPoint(index)}
+      className={cn(
+        "flex cursor-pointer items-center gap-3 rounded-2xl px-3 py-2.5",
+        active && "bg-fill",
+      )}
+    >
+      <entry.icon className="h-4 w-4 shrink-0 text-muted" aria-hidden />
+      <span className="min-w-0 flex-1 truncate text-sm font-medium">{entry.title}</span>
+      <span className="max-w-[45%] truncate text-xs text-muted">{entry.note}</span>
+    </li>
+  );
+});
+
 export function Search() {
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [entries, setEntries] = useState<Entry[]>(PAGES);
+  /** True when there are more projects than were loaded. */
+  const [more, setMore] = useState(false);
+  const [found, setFound] = useState<Entry[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [active, setActive] = useState(0);
   const list = useRef<HTMLUListElement>(null);
@@ -57,25 +108,20 @@ export function Search() {
   useEffect(() => {
     if (!open) return;
     Promise.all([
-      api<Page<Project>>("/projects?limit=200"),
+      api<Page<Project>>(`/projects?limit=${PROJECTS}`),
       api<Page<ScanSummary>>("/scans?limit=100"),
       api<{ rules: Rule[] }>("/rules"),
     ])
-      .then(([projects, scans, catalog]) =>
+      .then(([projects, scans, catalog]) => {
+        setMore(projects.total > projects.items.length);
         setEntries([
           ...PAGES,
-          ...projects.items.map((project) => ({
-            key: `project-${project.id}`,
-            href: `/projects/${project.id}`,
-            title: project.name,
-            note: project.repository_name ?? "Uploaded project",
-            icon: FolderGit2,
-          })),
+          ...projects.items.map(projectEntry),
           ...scans.items.map((scan) => ({
             key: `scan-${scan.id}`,
             href: `/scans/${scan.id}`,
             title: scan.label ?? scan.target_name,
-            note: `Scan · ${new Date(scan.created_at).toLocaleString("en", { dateStyle: "medium", timeStyle: "short" })}`,
+            note: `Scan · ${WHEN.format(new Date(scan.created_at))}`,
             icon: ScanLine,
           })),
           ...catalog.rules.map((rule) => ({
@@ -85,26 +131,49 @@ export function Search() {
             note: `Rule · ${rule.id}`,
             icon: ShieldCheck,
           })),
-        ]),
-      )
+        ]);
+      })
       .catch((reason: unknown) => setError(messageOf(reason)));
   }, [open]);
 
-  const results = useMemo(() => {
-    const words = query.toLowerCase().split(/\s+/).filter(Boolean);
-    return entries
-      .filter((entry) => {
-        const text = `${entry.title} ${entry.note}`.toLowerCase();
-        return words.every((word) => text.includes(word));
-      })
-      .slice(0, 12);
-  }, [entries, query]);
+  useEffect(() => {
+    const text = query.trim();
+    if (!open || !more || !text) return;
+    let current = true;
+    const timer = window.setTimeout(() => {
+      api<Page<Project>>(`/projects?limit=${RESULTS}&q=${encodeURIComponent(text.slice(0, 200))}`)
+        .then(({ items }) => {
+          if (current) setFound(items.map(projectEntry));
+        })
+        .catch(() => undefined);
+    }, TYPING_PAUSE_MS);
+    return () => {
+      current = false;
+      window.clearTimeout(timer);
+    };
+  }, [open, more, query]);
 
-  function go(entry: Entry | undefined) {
-    if (!entry) return;
-    setOpen(false);
-    router.push(entry.href);
-  }
+  // The box answers each key at once; the list follows when there is time.
+  const settled = useDeferredValue(query);
+  const results = useMemo(() => {
+    const words = settled.toLowerCase().split(/\s+/).filter(Boolean);
+    const matches = new Map<string, Entry>();
+    for (const entry of words.length > 0 ? [...entries, ...found] : entries) {
+      const text = `${entry.title} ${entry.note}`.toLowerCase();
+      if (words.every((word) => text.includes(word))) matches.set(entry.key, entry);
+      if (matches.size === RESULTS) break;
+    }
+    return [...matches.values()];
+  }, [entries, found, settled]);
+
+  const go = useCallback(
+    (entry: Entry | undefined) => {
+      if (!entry) return;
+      setOpen(false);
+      router.push(entry.href);
+    },
+    [router],
+  );
 
   function onKeyDown(event: React.KeyboardEvent) {
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
@@ -168,22 +237,14 @@ export function Search() {
             className="mt-2 max-h-[55vh] overflow-y-auto"
           >
             {results.map((entry, index) => (
-              <li
+              <Result
                 key={entry.key}
-                id={`result-${index}`}
-                role="option"
-                aria-selected={index === active}
-                onClick={() => go(entry)}
-                onMouseMove={() => setActive(index)}
-                className={cn(
-                  "flex cursor-pointer items-center gap-3 rounded-2xl px-3 py-2.5",
-                  index === active && "bg-fill",
-                )}
-              >
-                <entry.icon className="h-4 w-4 shrink-0 text-muted" aria-hidden />
-                <span className="min-w-0 flex-1 truncate text-sm font-medium">{entry.title}</span>
-                <span className="max-w-[45%] truncate text-xs text-muted">{entry.note}</span>
-              </li>
+                entry={entry}
+                index={index}
+                active={index === active}
+                onPick={go}
+                onPoint={setActive}
+              />
             ))}
           </ul>
           {results.length === 0 ? (

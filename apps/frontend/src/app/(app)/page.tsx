@@ -27,7 +27,6 @@ import {
   Unavailable,
 } from "@/components/ui/primitives";
 import { Time } from "@/components/ui/time";
-import { finishes } from "@/components/wallet/finish";
 import { Wallet } from "@/components/wallet/wallet";
 import { isActive, plural, type AuthOptions, type Overview, type User } from "@/lib/api";
 import { fetchApi } from "@/lib/server";
@@ -45,8 +44,8 @@ function brief(overview: Overview): string {
     return "Add your first project. Securebox reads the code, never runs it, and shows leaked secrets, risky code and outdated packages.";
   }
   const urgent = [
-    critical > 0 ? `${critical} critical` : null,
-    high > 0 ? `${high} high` : null,
+    critical > 0 ? `${critical.toLocaleString("en")} critical` : null,
+    high > 0 ? `${high.toLocaleString("en")} high` : null,
   ].filter(Boolean);
   const first =
     urgent.length > 0
@@ -61,9 +60,6 @@ function brief(overview: Overview): string {
   return first + second;
 }
 
-/** The projects changed last. The rest are one click away. */
-const WALLET_CARDS = 5;
-
 export default async function DashboardPage() {
   const [overviewResult, user, options] = await Promise.all([
     fetchApi<Overview>("/overview"),
@@ -73,7 +69,6 @@ export default async function DashboardPage() {
   if (!overviewResult.data) return <Unavailable message={overviewResult.error} />;
   const overview = overviewResult.data;
   const { score, latest_scan: latest } = overview;
-  const colours = finishes(overview.projects);
   const fix = overview.pending_fixes[0];
   const firstName = (user.data?.display_name ?? "there").split(" ")[0] ?? "there";
   const change = overview.score_change;
@@ -90,20 +85,24 @@ export default async function DashboardPage() {
         </div>
       </header>
 
-      <div className="grid grid-cols-1 gap-3 lg:grid-cols-12">
-        <div className="lg:col-span-5 lg:row-span-2">
+      {/* Two columns that end at the same height. On a phone the parts form one list. */}
+      <div className="flex flex-col gap-3 lg:flex-row">
+        <div className="contents min-w-0 lg:flex lg:w-[calc(5/12*100%)] lg:shrink-0 lg:flex-col lg:gap-3">
           <Wallet
-            projects={overview.projects
-              .slice(0, WALLET_CARDS)
-              .map((project) => ({ ...project, finish: colours.get(project.id) ?? "cobalt" }))}
+            projects={overview.projects}
             projectsTotal={overview.projects_total}
             openTotal={score === null ? null : overview.open_total}
           />
+          <div className="order-last flex flex-1 flex-col lg:order-none">
+            <Activity slots={overview.activity_slots} latest={latest} />
+          </div>
         </div>
 
-        <section className="card flex flex-col p-5 sm:p-6 lg:col-span-7" aria-label="Security brief">
+        <div className="contents min-w-0 flex-1 lg:flex lg:flex-col lg:gap-3">
+
+        <section className="card flex flex-col p-5 sm:p-6" aria-label="Security brief">
           <div className="flex items-center gap-3">
-            <span className="surface-orange grid h-11 w-11 shrink-0 place-items-center rounded-full text-white">
+            <span className="surface-orange hidden h-11 w-11 shrink-0 place-items-center rounded-full text-white min-[400px]:grid">
               <Sparkles className="h-5 w-5" fill="currentColor" aria-hidden />
             </span>
             <div className="min-w-0 flex-1">
@@ -165,15 +164,15 @@ export default async function DashboardPage() {
           </div>
         </section>
 
-        <section className="card flex flex-col p-5 sm:p-6 lg:col-span-7">
+        <section className="card flex flex-col p-5 sm:p-6">
           <div className="flex items-center gap-2.5">
             <h2 className="text-lg font-medium tracking-tight">Needs your approval</h2>
             {overview.pending_fixes_total > 0 ? (
               <span className="grid h-6 min-w-6 place-items-center rounded-lg bg-violet-100 px-1.5 text-xs font-medium text-violet-900">
-                {overview.pending_fixes_total}
+                {overview.pending_fixes_total.toLocaleString("en")}
               </span>
             ) : null}
-            <Link href="/fixes" className="ml-auto text-[13px] text-muted hover:text-ink">
+            <Link href="/fixes" className="-my-2 ml-auto inline-flex h-9 items-center text-[13px] text-muted hover:text-ink">
               View all
             </Link>
           </div>
@@ -201,7 +200,7 @@ export default async function DashboardPage() {
               </div>
               {overview.pending_fixes[1] ? (
                 <p className="mt-3 truncate text-[13px] text-muted">
-                  +{overview.pending_fixes_total - 1} more · {overview.pending_fixes[1].title}
+                  +{(overview.pending_fixes_total - 1).toLocaleString("en")} more · {overview.pending_fixes[1].title}
                 </p>
               ) : null}
             </>
@@ -216,7 +215,7 @@ export default async function DashboardPage() {
           )}
         </section>
 
-        <section className="card p-5 sm:p-6 lg:col-span-7">
+        <section className="card flex-1 p-5 sm:p-6">
           <CardHeading title="Top priorities" note="Most severe open findings first">
             <Link href="/scans" className={buttonVariants({ variant: "light", size: "sm" })}>
               See all
@@ -246,17 +245,17 @@ export default async function DashboardPage() {
                     >
                       {verified ? <Check className="h-3.5 w-3.5" /> : null}
                     </span>
-                    <div className="min-w-0 flex-1">
-                      <Link
-                        href={`/scans/${item.scan_id}#f-${item.fingerprint}`}
-                        className="block truncate font-medium hover:underline"
-                      >
+                    <Link
+                      href={`/scans/${item.scan_id}#f-${item.fingerprint}`}
+                      className="group min-w-0 flex-1"
+                    >
+                      <span className="block truncate font-medium group-hover:underline">
                         {item.title}
-                      </Link>
-                      <p className="truncate text-xs text-muted">
+                      </span>
+                      <span className="block truncate text-xs text-muted">
                         {item.project_name} · {item.path}:{item.line}
-                      </p>
-                    </div>
+                      </span>
+                    </Link>
                     <span className="hidden sm:block">
                       {item.fix_status && item.fix_status !== "proposed" ? (
                         <FixPill status={item.fix_status} />
@@ -280,9 +279,6 @@ export default async function DashboardPage() {
             </ul>
           )}
         </section>
-
-        <div className="grid grid-cols-1 lg:col-span-5">
-          <Activity activity={overview.activity} latest={latest} />
         </div>
       </div>
     </>

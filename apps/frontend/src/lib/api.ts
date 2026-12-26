@@ -18,6 +18,7 @@ export interface AuthOptions {
   private_repositories: boolean;
   local_scan_enabled: boolean;
   max_upload_bytes: number;
+  accounts_in_google_sheet: boolean;
 }
 
 export interface GitHubConnection {
@@ -40,6 +41,12 @@ export interface Finding {
   cwe: string | null;
   remediation: string;
 }
+
+/** A stored finding, as listed page by page. */
+export interface FindingRow extends Finding {
+  id: number;
+}
+export const FINDINGS_PAGE = 50;
 
 export interface Coverage {
   files_discovered: number;
@@ -75,8 +82,7 @@ export interface ScanSummary {
   severity_counts: SeverityCounts;
 }
 
-export interface ScanDetail extends ScanSummary {
-  findings: Finding[];
+export interface ScanReport extends ScanSummary {
   coverage: Coverage;
 }
 
@@ -158,22 +164,26 @@ export interface Fix {
   verified_at: string | null;
 }
 
+export interface OverviewProject {
+  id: number;
+  number: number;
+  name: string;
+  source_type: string;
+  score: number | null;
+  findings_count: number | null;
+  severity_counts: SeverityCounts;
+  last_scan_id: string | null;
+  last_scan_at: string | null;
+}
+
 export interface Overview {
   score: number | null;
   score_change: number | null;
   open_findings: SeverityCounts;
   open_total: number;
   projects_total: number;
-  projects: {
-    id: number;
-    name: string;
-    source_type: string;
-    score: number | null;
-    findings_count: number | null;
-    severity_counts: SeverityCounts;
-    last_scan_id: string | null;
-    last_scan_at: string | null;
-  }[];
+  /** The projects changed last. */
+  projects: OverviewProject[];
   pending_fixes: Fix[];
   pending_fixes_total: number;
   priorities: {
@@ -194,6 +204,7 @@ export interface Overview {
     created_at: string;
     findings_count: number;
   }[];
+  activity_slots: { start: string; scans: number; failed: number }[];
   latest_scan: ScanSummary | null;
 }
 

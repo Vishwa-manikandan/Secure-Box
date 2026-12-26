@@ -2,25 +2,30 @@
 
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import ColumnElement, func, select
-from sqlalchemy.orm import Session, defer, lazyload
+from sqlalchemy import ColumnElement, case, func, select
+from sqlalchemy.orm import Session, defer, joinedload
 
 from app.core.security import ensure_utc
 from app.db.models import Finding, Project, Remediation, Scan, utcnow
 from app.schemas.overview import (
+    ActivitySlot,
     Overview,
     OverviewActivity,
     OverviewFinding,
     OverviewProject,
+    OverviewProjectPage,
 )
 from app.schemas.remediation import RemediationOut
 from app.schemas.scan import ScanSummary
+from app.services.projects import list_projects
 from app.services.scans import SEVERITIES
 
 ACTIVITY_DAYS = 7
-MAX_SCANS = 1_000
+RECENT_SCANS = 5
+RECENT_PROJECTS = 5
+SLOT_SECONDS = 900
 PRIORITY_LIMIT = 5
 
 # How much one open finding lowers a repository's score. A penalty of
@@ -33,12 +38,6 @@ HALF_SCORE_PENALTY = 60
 def security_score(counts: dict[str, int]) -> int:
     penalty = sum(PENALTY.get(severity, 0) * count for severity, count in counts.items())
     return round(100 * HALF_SCORE_PENALTY / (HALF_SCORE_PENALTY + penalty))
-
-
-def _group_key(scan: Scan) -> tuple[str, str]:
-    if scan.project_id is not None:
-        return ("project", str(scan.project_id))
-    return ("local", scan.target)
 
 
 def _average_score(scans: list[Scan]) -> int | None:
@@ -55,11 +54,8 @@ class OverviewService:
     def build(self) -> Overview:
         now = utcnow()
         week_ago = now - timedelta(days=ACTIVITY_DAYS)
-        completed = self._scans(Scan.status == "completed", limit=MAX_SCANS)
-        latest = self._latest_per_group(completed)
-        before = self._latest_per_group(
-            [scan for scan in completed if ensure_utc(scan.created_at) <= week_ago]
-        )
+        latest = self._latest_completed()
+        before = self._latest_completed(Scan.created_at <= week_ago)
         score = _average_score(latest)
         previous = _average_score(before)
 
@@ -68,21 +64,17 @@ class OverviewService:
             for severity, count in (scan.severity_counts or {}).items():
                 open_counts[severity] = open_counts.get(severity, 0) + count
 
-        projects = self.session.scalars(
-            select(Project)
-            .where(Project.owner_id == self.owner_id)
-            .order_by(Project.updated_at.desc(), Project.id.desc())
-        ).all()
+        projects = self.projects(limit=RECENT_PROJECTS, offset=0)
         pending, pending_total = self._pending_fixes()
-        recent = self._scans(limit=1)
+        recent = self._recent_scans()
 
         return Overview(
             score=score,
             score_change=score - previous if score is not None and previous is not None else None,
             open_findings=open_counts,
             open_total=sum(open_counts.values()),
-            projects_total=len(projects),
-            projects=self._projects([*projects], latest),
+            projects_total=projects.total,
+            projects=projects.items,
             pending_fixes=pending,
             pending_fixes_total=pending_total,
             priorities=self._priorities(latest),
@@ -94,29 +86,102 @@ class OverviewService:
                     created_at=scan.created_at,
                     findings_count=scan.findings_count,
                 )
-                for scan in self._scans(Scan.created_at >= week_ago, limit=100)
+                for scan in recent
+                if ensure_utc(scan.created_at) >= week_ago
             ],
+            activity_slots=self._activity_slots(week_ago),
             latest_scan=ScanSummary.model_validate(recent[0]) if recent else None,
         )
 
-    def _scans(self, *filters: ColumnElement[bool], limit: int) -> list[Scan]:
-        query = select(Scan).where(Scan.owner_id == self.owner_id)
-        for condition in filters:
-            query = query.where(condition)
+    def projects(self, *, limit: int, offset: int, query: str = "") -> OverviewProjectPage:
+        """One page of projects with the result of their newest finished scan."""
+        rows, total = list_projects(
+            self.session, self.owner_id, limit=limit, offset=offset, query=query
+        )
+        ids = [project.id for project in rows]
+        numbered = (
+            select(Project.id, func.row_number().over(order_by=Project.id).label("number"))
+            .where(Project.owner_id == self.owner_id)
+            .subquery()
+        )
+        numbers: dict[int, int] = {
+            row.id: row.number
+            for row in self.session.execute(select(numbered).where(numbered.c.id.in_(ids)))
+        }
+        scans = {scan.project_id: scan for scan in self._latest_completed(Scan.project_id.in_(ids))}
+        items = []
+        for project in rows:
+            scan = scans.get(project.id)
+            items.append(
+                OverviewProject(
+                    id=project.id,
+                    number=numbers[project.id],
+                    name=project.name,
+                    source_type=project.source_type,
+                    score=security_score(scan.severity_counts or {}) if scan else None,
+                    findings_count=scan.findings_count if scan else None,
+                    severity_counts=(scan.severity_counts or {}) if scan else {},
+                    last_scan_id=scan.id if scan else None,
+                    last_scan_at=scan.created_at if scan else None,
+                )
+            )
+        return OverviewProjectPage(items=items, total=total)
+
+    def _recent_scans(self) -> list[Scan]:
         return [
             *self.session.scalars(
-                query.options(lazyload(Scan.findings), defer(Scan.coverage))
+                select(Scan)
+                .where(Scan.owner_id == self.owner_id)
+                .options(joinedload(Scan.project), defer(Scan.coverage))
                 .order_by(Scan.created_at.desc(), Scan.id.desc())
-                .limit(limit)
+                .limit(RECENT_SCANS)
             )
         ]
 
-    @staticmethod
-    def _latest_per_group(newest_first: list[Scan]) -> list[Scan]:
-        groups: dict[tuple[str, str], Scan] = {}
-        for scan in newest_first:
-            groups.setdefault(_group_key(scan), scan)
-        return [*groups.values()]
+    def _activity_slots(self, since: datetime) -> list[ActivitySlot]:
+        slots: dict[int, list[int]] = {}
+        for created, status in self.session.execute(
+            select(Scan.created_at, Scan.status).where(
+                Scan.owner_id == self.owner_id, Scan.created_at >= since
+            )
+        ):
+            slot = slots.setdefault(int(ensure_utc(created).timestamp()) // SLOT_SECONDS, [0, 0])
+            slot[0] += 1
+            slot[1] += status == "failed"
+        return [
+            ActivitySlot(
+                start=datetime.fromtimestamp(slot * SLOT_SECONDS, UTC), scans=scans, failed=failed
+            )
+            for slot, (scans, failed) in sorted(slots.items())
+        ]
+
+    def _latest_completed(self, *filters: ColumnElement[bool]) -> list[Scan]:
+        """The newest finished scan of each project, or of each folder scanned directly."""
+        place = (
+            func.row_number()
+            .over(
+                partition_by=(
+                    Scan.project_id,
+                    case((Scan.project_id.is_(None), Scan.target), else_=None),
+                ),
+                order_by=(Scan.created_at.desc(), Scan.id.desc()),
+            )
+            .label("place")
+        )
+        ranked = (
+            select(Scan.id, place)
+            .where(Scan.owner_id == self.owner_id, Scan.status == "completed", *filters)
+            .subquery()
+        )
+        return [
+            *self.session.scalars(
+                select(Scan)
+                .join(ranked, ranked.c.id == Scan.id)
+                .where(ranked.c.place == 1)
+                .options(joinedload(Scan.project), defer(Scan.coverage))
+                .order_by(Scan.created_at.desc(), Scan.id.desc())
+            )
+        ]
 
     def _pending_fixes(self) -> tuple[list[RemediationOut], int]:
         condition = (
@@ -134,6 +199,9 @@ class OverviewService:
             select(Remediation)
             .join(Scan, Scan.id == Remediation.scan_id)
             .where(*condition)
+            .options(
+                joinedload(Remediation.scan).options(joinedload(Scan.project), defer(Scan.coverage))
+            )
             .order_by(Remediation.created_at.desc())
             .limit(2)
         ).all()
@@ -173,23 +241,3 @@ class OverviewService:
                     )
                 )
         return items
-
-    @staticmethod
-    def _projects(projects: list[Project], latest: list[Scan]) -> list[OverviewProject]:
-        by_project = {scan.project_id: scan for scan in latest if scan.project_id is not None}
-        result = []
-        for project in projects:
-            scan = by_project.get(project.id)
-            result.append(
-                OverviewProject(
-                    id=project.id,
-                    name=project.name,
-                    source_type=project.source_type,
-                    score=security_score(scan.severity_counts or {}) if scan else None,
-                    findings_count=scan.findings_count if scan else None,
-                    severity_counts=(scan.severity_counts or {}) if scan else {},
-                    last_scan_id=scan.id if scan else None,
-                    last_scan_at=scan.created_at if scan else None,
-                )
-            )
-        return result

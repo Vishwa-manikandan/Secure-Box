@@ -8,9 +8,9 @@ from pathlib import Path
 from typing import Protocol
 from uuid import uuid4
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import case, delete, func, or_, select
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session, defer, lazyload
+from sqlalchemy.orm import Session, defer, joinedload
 
 from app.core.config import Settings
 from app.core.errors import (
@@ -217,6 +217,42 @@ class ScanService:
             raise ScanNotFoundError(f"Scan {scan_id} was not found.")
         return scan
 
+    def findings(
+        self,
+        scan_id: str,
+        *,
+        severity: str = "all",
+        query: str = "",
+        fingerprint: str | None = None,
+        limit: int,
+        offset: int,
+    ) -> tuple[list[FindingModel], int]:
+        """One page of a scan's findings, most severe first."""
+        filters = [FindingModel.scan_id == self.get(scan_id).id]
+        if severity == "urgent":
+            filters.append(FindingModel.severity.in_(("critical", "high")))
+        elif severity != "all":
+            filters.append(FindingModel.severity == severity)
+        if fingerprint is not None:
+            filters.append(FindingModel.fingerprint == fingerprint)
+        columns = (FindingModel.title, FindingModel.path, FindingModel.rule_id, FindingModel.cwe)
+        for word in query.split()[:10]:
+            filters.append(or_(*(column.icontains(word, autoescape=True) for column in columns)))
+        total = self.session.scalar(select(func.count()).select_from(FindingModel).where(*filters))
+        rank = case(
+            {name: position for position, name in enumerate(SEVERITIES)},
+            value=FindingModel.severity,
+            else_=len(SEVERITIES),
+        )
+        rows = self.session.scalars(
+            select(FindingModel)
+            .where(*filters)
+            .order_by(rank, FindingModel.id)
+            .limit(limit)
+            .offset(offset)
+        ).all()
+        return [*rows], int(total or 0)
+
     def history(
         self, limit: int, offset: int, *, project_id: int | None = None
     ) -> tuple[list[Scan], int]:
@@ -227,7 +263,7 @@ class ScanService:
         rows = self.session.scalars(
             select(Scan)
             .where(*filters)
-            .options(lazyload(Scan.findings), defer(Scan.coverage))
+            .options(joinedload(Scan.project), defer(Scan.coverage))
             .order_by(Scan.created_at.desc(), Scan.id.desc())
             .limit(limit)
             .offset(offset)

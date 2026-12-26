@@ -68,7 +68,7 @@ export function SeveritySummary({ counts }: { counts: SeverityCounts }) {
     <span className="flex flex-wrap gap-1.5">
       {present.slice(0, 3).map((severity) => (
         <Pill key={severity} tone={SEVERITY[severity].tone}>
-          {counts[severity]} {SEVERITY[severity].label.toLowerCase()}
+          {counts[severity]?.toLocaleString("en")} {SEVERITY[severity].label.toLowerCase()}
         </Pill>
       ))}
     </span>
@@ -121,11 +121,19 @@ export function PageTitle({
 }) {
   return (
     <div className="mb-5 flex flex-wrap items-end justify-between gap-x-6 gap-y-4">
-      <div className="min-w-0">
-        <h1 className="break-words text-[32px] font-light leading-tight tracking-[-0.03em] sm:text-[40px]">
+      <div className="min-w-0 max-w-full">
+        <h1
+          title={title.length > 40 ? title : undefined}
+          className={cn(
+            "font-light tracking-[-0.03em] [overflow-wrap:anywhere]",
+            title.length > 40 ? "line-clamp-3 text-2xl leading-tight sm:text-3xl sm:leading-tight" : "text-[32px] leading-tight sm:text-[40px]",
+          )}
+        >
           {title}
         </h1>
-        {description ? <p className="mt-1 text-sm text-muted">{description}</p> : null}
+        {description ? (
+          <p className="mt-1 text-sm text-muted [overflow-wrap:anywhere]">{description}</p>
+        ) : null}
       </div>
       {children ? <div className="flex flex-wrap gap-2">{children}</div> : null}
     </div>
@@ -193,6 +201,18 @@ export function Notice({
       className={cn("rounded-2xl px-4 py-3 text-sm leading-5", style)}
     >
       {children}
+    </p>
+  );
+}
+
+/** Tells people what is copied when the operator keeps the list of accounts in a Google Sheet. */
+export function SheetNotice() {
+  return (
+    <p className="text-xs leading-5 text-muted">
+      The people who run this service keep a list of accounts in a private Google Sheet: name,
+      email, sign-up and last sign-in dates, the number of projects and scans, and whether GitHub
+      is connected. Your code, findings and password are never in it. Deleting your account
+      removes your row.
     </p>
   );
 }

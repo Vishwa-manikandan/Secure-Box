@@ -27,12 +27,15 @@ from app.services.scan_runner import ScanRunner
 
 SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 
+# FastAPI sends every plain function to another thread. The ones that only look
+# something up are "async", so they run in place and cost nothing.
 
-def get_app_settings(request: Request) -> Settings:
+
+async def get_app_settings(request: Request) -> Settings:
     return cast(Settings, request.app.state.settings)
 
 
-def get_database(request: Request) -> Database:
+async def get_database(request: Request) -> Database:
     return cast(Database, request.app.state.db)
 
 
@@ -41,7 +44,7 @@ def get_session(db: Annotated[Database, Depends(get_database)]) -> Iterator[Sess
         yield session
 
 
-def get_scan_runner(request: Request) -> ScanRunner:
+async def get_scan_runner(request: Request) -> ScanRunner:
     return cast(ScanRunner, request.app.state.scan_runner)
 
 
@@ -56,7 +59,7 @@ class Principal:
     session_id: str
 
 
-def require_same_origin(request: Request, settings: SettingsDep) -> None:
+async def require_same_origin(request: Request, settings: SettingsDep) -> None:
     """Guard for endpoints that run before a session exists."""
     validate_origin(
         request.headers.get("origin"),
@@ -98,7 +101,7 @@ def get_principal(request: Request, session: SessionDep, settings: SettingsDep) 
 PrincipalDep = Annotated[Principal, Depends(get_principal)]
 
 
-def get_current_user(principal: PrincipalDep) -> User:
+async def get_current_user(principal: PrincipalDep) -> User:
     return principal.user
 
 

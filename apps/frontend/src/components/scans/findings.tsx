@@ -1,78 +1,117 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ChevronDown, ShieldCheck } from "lucide-react";
 
 import { ProposeFixButton } from "@/components/fixes/propose-fix-button";
-import { Empty, SeverityPill } from "@/components/ui/primitives";
-import { SEVERITIES, type Finding } from "@/lib/api";
+import { Empty, Notice, SeverityPill } from "@/components/ui/primitives";
+import { FINDINGS_PAGE, SEVERITIES, type FindingRow, type Page, type SeverityCounts } from "@/lib/api";
+import { api, messageOf } from "@/lib/client";
 import { cn } from "@/lib/utils";
 
-const PAGE = 50;
+const TYPING_PAUSE_MS = 200;
 
+/** The findings of one scan. The server filters and pages them, since there can be thousands. */
 export function Findings({
   scanId,
-  findings,
+  counts,
+  first,
   initialFilter,
   fixable,
 }: {
   scanId: string;
-  findings: Finding[];
+  counts: SeverityCounts;
+  first: Page<FindingRow>;
   initialFilter: string;
   /** False when the stored code has changed since this scan. */
   fixable: boolean;
 }) {
   const [filter, setFilter] = useState(initialFilter);
   const [query, setQuery] = useState("");
-  const [open, setOpen] = useState<string | null>(null);
-  const [shown, setShown] = useState(PAGE);
-
-  const ordered = useMemo(
-    () =>
-      findings
-        .map((finding, index) => ({ finding, key: `${finding.fingerprint}-${index}` }))
-        .sort(
-          (a, b) =>
-            SEVERITIES.indexOf(a.finding.severity) - SEVERITIES.indexOf(b.finding.severity),
-        ),
-    [findings],
-  );
+  const [page, setPage] = useState(first);
+  const [open, setOpen] = useState<number | null>(null);
+  const [linked, setLinked] = useState<FindingRow | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const request = useRef(0);
+  const timer = useRef(0);
 
   useEffect(() => {
     const fingerprint = window.location.hash.replace(/^#f-/, "");
-    const index = ordered.findIndex(({ finding }) => finding.fingerprint === fingerprint);
-    const match = ordered[index];
-    if (!match) return;
-    const timer = window.setTimeout(() => {
-      setFilter("all");
-      setShown(Math.max(PAGE, index + 1));
-      setOpen(match.key);
-      window.requestAnimationFrame(() =>
-        document.getElementById(`f-${match.key}`)?.scrollIntoView({ block: "center" }),
-      );
-    });
-    return () => window.clearTimeout(timer);
-  }, [ordered]);
+    if (!fingerprint || fingerprint === window.location.hash) return;
+    let current = true;
+    api<Page<FindingRow>>(
+      `/scans/${scanId}/findings?limit=1&fingerprint=${encodeURIComponent(fingerprint)}`,
+    )
+      .then(({ items: [match] }) => {
+        if (!current || !match) return;
+        setLinked(match);
+        setOpen(match.id);
+        window.requestAnimationFrame(() =>
+          document.getElementById(`f-${match.id}`)?.scrollIntoView({ block: "center" }),
+        );
+      })
+      .catch(() => undefined);
+    return () => {
+      current = false;
+    };
+  }, [scanId]);
 
-  const urgent = (finding: Finding) => finding.severity === "critical" || finding.severity === "high";
+  useEffect(() => () => window.clearTimeout(timer.current), []);
+
+  async function load(severity: string, text: string, offset: number) {
+    // Only the newest request may change the list.
+    const id = ++request.current;
+    setLoading(true);
+    setError(null);
+    try {
+      const parameters = new URLSearchParams({
+        severity,
+        q: text.slice(0, 200),
+        offset: String(offset),
+        limit: String(FINDINGS_PAGE),
+      });
+      const next = await api<Page<FindingRow>>(`/scans/${scanId}/findings?${parameters}`);
+      if (id !== request.current) return;
+      setPage((previous) =>
+        offset === 0 ? next : { items: [...previous.items, ...next.items], total: next.total },
+      );
+    } catch (reason) {
+      if (id === request.current) setError(messageOf(reason));
+    } finally {
+      if (id === request.current) setLoading(false);
+    }
+  }
+
+  function choose(severity: string) {
+    window.clearTimeout(timer.current);
+    setFilter(severity);
+    setLinked(null);
+    void load(severity, query, 0);
+  }
+
+  function type(text: string) {
+    window.clearTimeout(timer.current);
+    setQuery(text);
+    setLinked(null);
+    timer.current = window.setTimeout(() => void load(filter, text, 0), TYPING_PAUSE_MS);
+  }
+
+  const count = (name: (typeof SEVERITIES)[number]) => counts[name] ?? 0;
   const filters = [
-    { id: "all", label: "All", count: findings.length },
-    { id: "urgent", label: "Urgent", count: findings.filter(urgent).length },
+    { id: "all", label: "All", count: SEVERITIES.reduce((sum, name) => sum + count(name), 0) },
+    { id: "urgent", label: "Urgent", count: count("critical") + count("high") },
     ...SEVERITIES.map((severity) => ({
       id: severity as string,
       label: severity[0]!.toUpperCase() + severity.slice(1),
-      count: findings.filter((finding) => finding.severity === severity).length,
+      count: count(severity),
     })),
   ].filter((item) => item.id === "all" || item.id === filter || item.count > 0);
 
-  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
-  const visible = ordered.filter(({ finding }) => {
-    if (filter === "urgent" ? !urgent(finding) : filter !== "all" && finding.severity !== filter) {
-      return false;
-    }
-    const text = `${finding.title} ${finding.path} ${finding.rule_id} ${finding.cwe ?? ""}`;
-    return words.every((word) => text.toLowerCase().includes(word));
-  });
+  // A finding opened from a link stays in its place, or comes first when it is further down.
+  const elsewhere = linked && !page.items.some((finding) => finding.id === linked.id);
+  const rows = elsewhere ? [linked, ...page.items] : page.items;
+  const left = page.total - page.items.length;
 
   return (
     <div>
@@ -83,16 +122,13 @@ export function Findings({
               key={item.id}
               type="button"
               aria-pressed={filter === item.id}
-              onClick={() => {
-                setFilter(item.id);
-                setShown(PAGE);
-              }}
+              onClick={() => choose(item.id)}
               className={cn(
                 "h-9 rounded-full px-3.5 text-[13px] font-medium",
                 filter === item.id ? "bg-ink text-white" : "bg-white shadow-pill hover:bg-fill",
               )}
             >
-              {item.label} {item.count}
+              {item.label} {item.count.toLocaleString("en")}
             </button>
           ))}
         </div>
@@ -100,29 +136,34 @@ export function Findings({
           type="search"
           aria-label="Filter findings"
           value={query}
-          onChange={(event) => {
-            setQuery(event.target.value);
-            setShown(PAGE);
-          }}
+          onChange={(event) => type(event.target.value)}
           placeholder="Filter by file or rule"
           className="field h-9 rounded-full sm:ml-auto sm:w-56"
         />
       </div>
 
-      {visible.length === 0 ? (
+      {error ? (
+        <div className="mt-3">
+          <Notice>{error}</Notice>
+        </div>
+      ) : null}
+      {rows.length === 0 ? (
         <Empty icon={ShieldCheck} title="No findings match">
           Change the filter to see the rest.
         </Empty>
       ) : (
-        <ul className="mt-3 divide-y divide-line">
-          {visible.slice(0, shown).map(({ finding, key }) => {
-            const expanded = open === key;
+        <ul
+          aria-busy={loading}
+          className={cn("mt-3 divide-y divide-line transition-opacity", loading && "opacity-60")}
+        >
+          {rows.map((finding) => {
+            const expanded = open === finding.id;
             return (
-              <li key={key} id={`f-${key}`}>
+              <li key={finding.id} id={`f-${finding.id}`}>
                 <button
                   type="button"
                   aria-expanded={expanded}
-                  onClick={() => setOpen(expanded ? null : key)}
+                  onClick={() => setOpen(expanded ? null : finding.id)}
                   className="-mx-2 flex w-[calc(100%+1rem)] items-center gap-3 rounded-2xl px-2 py-3 text-left hover:bg-white"
                 >
                   <span className="min-w-0 flex-1">
@@ -139,6 +180,9 @@ export function Findings({
                 </button>
                 {expanded ? (
                   <div className="tile mb-4 mt-1 p-4">
+                    <p className="mb-3 font-mono text-xs [overflow-wrap:anywhere]">
+                      {finding.path}:{finding.line}
+                    </p>
                     <pre className="overflow-x-auto rounded-xl bg-ink px-4 py-3 font-mono text-xs leading-5 text-white">
                       {finding.snippet}
                     </pre>
@@ -161,13 +205,14 @@ export function Findings({
           })}
         </ul>
       )}
-      {visible.length > shown ? (
+      {left > 0 ? (
         <button
           type="button"
-          onClick={() => setShown(shown + PAGE)}
-          className="mt-3 h-11 w-full rounded-full bg-white font-medium shadow-pill hover:bg-fill"
+          disabled={loading}
+          onClick={() => void load(filter, query, page.items.length)}
+          className="mt-3 h-11 w-full rounded-full bg-white font-medium shadow-pill hover:bg-fill disabled:opacity-60"
         >
-          Show {Math.min(PAGE, visible.length - shown)} more of {visible.length}
+          Show {Math.min(FINDINGS_PAGE, left)} more of {page.total.toLocaleString("en")}
         </button>
       ) : null}
     </div>

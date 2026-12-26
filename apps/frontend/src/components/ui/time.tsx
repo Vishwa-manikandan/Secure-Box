@@ -23,5 +23,11 @@ export function Time({ value, style = "full" }: { value: string; style?: "full" 
     style === "relative"
       ? relative(date)
       : date.toLocaleString("en", { dateStyle: "medium", timeStyle: "short" });
-  return <time dateTime={value}>{hydrated ? text : "\u00a0"}</time>;
+  if (hydrated) return <time dateTime={value}>{text}</time>;
+  // Holds the space, so that the page does not jump when the real time appears.
+  return (
+    <time dateTime={value} className="invisible">
+      {style === "relative" ? "10 minutes ago" : "Dec 20, 2026, 10:00 AM"}
+    </time>
+  );
 }

@@ -149,6 +149,7 @@ class Project(Base):
 
 class Scan(Base):
     __tablename__ = "scans"
+    __table_args__ = (Index("ix_scans_owner_created", "owner_id", "created_at"),)
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
     project_id: Mapped[int | None] = mapped_column(
@@ -192,7 +193,6 @@ class Scan(Base):
         back_populates="scan",
         cascade="all, delete-orphan",
         order_by="Finding.id",
-        lazy="selectin",
     )
 
     @property

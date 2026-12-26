@@ -139,6 +139,46 @@ test("search, rules, settings and account deletion work", async ({ page }) => {
   expect(problems).toEqual([]);
 });
 
+test("long lists are paged and can be searched", async ({ page }) => {
+  const problems = watchForErrors(page);
+  await signUp(page);
+  const files = Object.fromEntries(
+    Array.from({ length: 60 }, (_, index) => [`part_${index}.py`, "result = eval(text)\n"]),
+  );
+  await uploadProject(page, "Busy shop", files);
+  const rows = page.locator("main li button[aria-expanded]");
+  await expect(rows).toHaveCount(50);
+  await page.getByRole("button", { name: "Show 10 more of 60" }).click();
+  await expect(rows).toHaveCount(60);
+
+  await page.getByLabel("Filter findings").fill("part_42");
+  await expect(rows).toHaveCount(1);
+  await page.getByLabel("Filter findings").fill("nothing like this");
+  await expect(page.getByText("No findings match")).toBeVisible();
+  await page.getByLabel("Filter findings").fill("");
+  await expect(rows).toHaveCount(50);
+
+  // A link to one finding opens it, also when it is further down than the first page.
+  const last = await page.evaluate(async () => {
+    const scan = window.location.pathname.split("/").pop();
+    const answer = await fetch(`/api/securebox/scans/${scan}/findings?limit=1&offset=59`);
+    return (await answer.json()).items[0] as { fingerprint: string; path: string };
+  });
+  await page.goto(`${page.url().split("#")[0]}?from=link#f-${last.fingerprint}`);
+  const opened = page.locator('main li button[aria-expanded="true"]');
+  await expect(opened).toHaveCount(1);
+  await expect(opened).toContainText(last.path);
+
+  await page.goto("/projects?q=busy");
+  await expect(page.getByRole("link", { name: /Busy shop/ })).toBeVisible();
+  await page.getByLabel("Find a project").fill("zebra");
+  await page.getByRole("button", { name: "Find" }).click();
+  await expect(page.getByText("No projects match")).toBeVisible();
+  await page.getByRole("link", { name: "Clear" }).click();
+  await expect(page.getByRole("link", { name: /Busy shop/ })).toBeVisible();
+  expect(problems).toEqual([]);
+});
+
 test("the wallet shows each project's findings and opens it", async ({ page }) => {
   await signUp(page);
   const wallet = page.getByRole("region", { name: "Projects" });

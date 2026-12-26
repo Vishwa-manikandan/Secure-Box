@@ -10,7 +10,7 @@ from uuid import uuid4
 
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, defer, joinedload
 
 from app.core.config import Settings
 from app.core.errors import (
@@ -387,7 +387,10 @@ class RemediationService:
             rows_query = rows_query.where(Remediation.scan_id == scan_id)
         total = self.session.scalar(count_query) or 0
         rows = self.session.scalars(
-            rows_query.order_by(Remediation.created_at.desc(), Remediation.id.desc())
+            rows_query.options(
+                joinedload(Remediation.scan).options(joinedload(Scan.project), defer(Scan.coverage))
+            )
+            .order_by(Remediation.created_at.desc(), Remediation.id.desc())
             .limit(limit)
             .offset(offset)
         ).all()

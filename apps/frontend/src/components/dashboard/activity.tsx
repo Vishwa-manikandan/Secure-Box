@@ -11,80 +11,95 @@ import { cn } from "@/lib/utils";
 
 const DAYS = 7;
 
-function startOfDay(date: Date): number {
-  return new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
-}
-
-/** Scans of the last seven days, grouped by the reader's local day. */
+/** Scans of the last seven days as bars, one for each of the reader's local days. */
 export function Activity({
-  activity,
+  slots,
   latest,
 }: {
-  activity: Overview["activity"];
+  slots: Overview["activity_slots"];
   latest: Overview["latest_scan"];
 }) {
   const now = useHydrated() ? new Date() : null;
 
   const days = Array.from({ length: DAYS }, (_, index) => {
-    if (!now) return { key: index, label: "\u00a0", scans: [] as Overview["activity"] };
-    const day = new Date(now.getFullYear(), now.getMonth(), now.getDate() - (DAYS - 1 - index));
-    return {
-      key: index,
-      label: index === DAYS - 1 ? "Today" : day.toLocaleDateString("en", { weekday: "short" }),
-      scans: activity.filter((scan) => startOfDay(new Date(scan.created_at)) === day.getTime()),
-    };
+    const day = { key: index, label: "\u00a0", name: "", scans: 0, failed: 0 };
+    if (!now) return day;
+    const back = DAYS - 1 - index;
+    const start = new Date(now.getFullYear(), now.getMonth(), now.getDate() - back);
+    const end = new Date(now.getFullYear(), now.getMonth(), now.getDate() - back + 1);
+    for (const slot of slots) {
+      const time = new Date(slot.start);
+      if (time < start || time >= end) continue;
+      day.scans += slot.scans;
+      day.failed += slot.failed;
+    }
+    day.label = back === 0 ? "Today" : start.toLocaleDateString("en", { weekday: "short" });
+    day.name = back === 0 ? "Today" : start.toLocaleDateString("en", { weekday: "long" });
+    return day;
   });
+  const most = Math.max(1, ...days.map((day) => day.scans));
+  const total = days.reduce((sum, day) => sum + day.scans, 0);
 
   return (
-    <section className="card flex flex-col p-5 sm:p-6">
-      <CardHeading title="Scan activity" note={`Last 7 days · ${plural(activity.length, "scan")}`}>
+    <section className="card flex flex-1 flex-col p-5 sm:p-6">
+      <CardHeading title="Scan activity" note={now ? `Last 7 days · ${plural(total, "scan")}` : "Last 7 days"}>
         <Link href="/scans" className={buttonVariants({ variant: "light", size: "sm" })}>
           Open history
         </Link>
       </CardHeading>
-      <ol className="relative mt-4 grid flex-1 grid-cols-7 gap-1.5">
-        {days.map((day, index) => {
-          const failed = day.scans.some((scan) => scan.status === "failed");
-          const found = day.scans.some((scan) => scan.findings_count > 0);
-          return (
-            <li key={day.key} className="relative flex min-w-0 flex-col justify-end">
-              {index === DAYS - 1 && now ? (
-                <span className="mx-auto mb-1 whitespace-nowrap rounded-full bg-[#d9f24c] px-2 py-0.5 text-[11px] font-medium">
-                  {now.toLocaleTimeString("en", { hour: "2-digit", minute: "2-digit", hour12: false })}
-                </span>
-              ) : null}
-              <div className="flex h-11 items-center">
-                {day.scans.length > 0 ? (
+      <ol className="mb-4 mt-4 grid max-h-[280px] min-h-[176px] flex-1 grid-cols-7">
+        {days.map((day) => (
+          <li
+            key={day.key}
+            tabIndex={day.scans > 0 ? 0 : undefined}
+            aria-label={`${day.name}: ${plural(day.scans, "scan")}${day.failed ? `, ${day.failed} failed` : ""}`}
+            className="group relative flex min-w-0 flex-col rounded-xl"
+          >
+            {day.scans > 0 ? (
+              <span
+                aria-hidden
+                className={cn(
+                  "pointer-events-none absolute bottom-full z-10 mb-1 hidden whitespace-nowrap rounded-xl bg-ink px-2.5 py-1.5 text-xs text-white group-hover:block group-focus-visible:block",
+                  day.key < 2 ? "left-0" : day.key > DAYS - 3 ? "right-0" : "left-1/2 -translate-x-1/2",
+                )}
+              >
+                {day.name}: {plural(day.scans, "scan")}
+                {day.failed ? `, ${day.failed} failed` : ""}
+              </span>
+            ) : null}
+            <span aria-hidden className="flex flex-1 flex-col items-center justify-end border-b border-line">
+              {day.scans > 0 ? (
+                <span className="relative mt-6 w-full flex-1">
                   <span
-                    className={cn(
-                      "block w-full truncate rounded-xl border-l-[3px] px-1.5 py-2 text-center text-xs font-medium sm:px-2",
-                      failed
-                        ? "border-red-500 bg-red-100 text-red-900"
-                        : found
-                          ? "border-orange-500 bg-orange-100 text-orange-900"
-                          : "border-emerald-500 bg-emerald-100 text-emerald-900",
-                    )}
-                    title={`${plural(day.scans.length, "scan")}${failed ? ", at least one failed" : found ? ", findings found" : ", all clear"}`}
+                    className="absolute inset-x-0 bottom-0 mx-auto w-6 max-w-[70%] rounded-t bg-ink group-hover:bg-ink-soft"
+                    style={{ height: `max(4px, ${(day.scans / most) * 100}%)` }}
                   >
-                    {day.scans.length}
-                    <span className="hidden xl:inline">
-                      {" "}
-                      {day.scans.length === 1 ? "scan" : "scans"}
+                    <span className="absolute bottom-full left-1/2 mb-1 -translate-x-1/2 text-xs font-medium tabular-nums">
+                      {day.scans.toLocaleString("en")}
                     </span>
                   </span>
-                ) : null}
-              </div>
-              <span className="mt-1 border-t-2 border-dotted border-[#cfd0d5] pt-2 text-center text-xs text-muted">
+                </span>
+              ) : null}
+            </span>
+            <span aria-hidden className="mt-2 text-center">
+              <span
+                className={cn(
+                  "inline-block text-xs",
+                  day.label === "Today"
+                    ? "-mx-1 rounded-full bg-[#d9f24c] px-1.5 font-medium"
+                    : "text-muted",
+                )}
+              >
                 {day.label}
               </span>
-            </li>
-          );
-        })}
+            </span>
+          </li>
+        ))}
       </ol>
       {latest ? (
         <Link
           href={`/scans/${latest.id}`}
-          className="tile mt-4 flex items-center gap-3 p-2.5 pr-3 hover:bg-fill"
+          className="tile mt-auto flex items-center gap-3 p-2.5 pr-3 hover:bg-fill"
         >
           <span className="grid h-10 min-w-12 place-items-center rounded-[14px] bg-ink px-2 text-sm font-medium text-white">
             {latest.findings_count > 999 ? "999+" : latest.findings_count}

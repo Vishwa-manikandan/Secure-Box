@@ -60,7 +60,7 @@ export function RuleList({ rules, initialQuery }: { rules: Rule[]; initialQuery:
         <ul className="mt-2 divide-y divide-line">
           {visible.map((rule) => (
             <li key={rule.id} className="flex items-start gap-4 py-4">
-              <div className="min-w-0 flex-1">
+              <div className="min-w-0 flex-1 [overflow-wrap:anywhere]">
                 <h2 className="font-medium">{rule.title}</h2>
                 <p className="mt-0.5 max-w-prose leading-6 text-ink-soft">{rule.description}</p>
                 <p className="mt-1 text-xs text-muted">

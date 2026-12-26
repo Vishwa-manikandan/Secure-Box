@@ -17,7 +17,7 @@ from app.services.remediations import RemediationService
 router = APIRouter(prefix="/remediations", tags=["remediations"])
 
 
-def _service(session: SessionDep, settings: SettingsDep, user: UserDep) -> RemediationService:
+async def _service(session: SessionDep, settings: SettingsDep, user: UserDep) -> RemediationService:
     return RemediationService(session, settings, owner_id=user.id)
 
 

@@ -21,11 +21,14 @@ import {
   formatDuration,
   isActive,
   plural,
+  FINDINGS_PAGE,
   SEVERITIES,
   type ComparisonFinding,
+  type FindingRow,
+  type Page,
   type Project,
   type ScanComparison,
-  type ScanDetail,
+  type ScanReport,
 } from "@/lib/api";
 import { fetchApi } from "@/lib/server";
 
@@ -73,9 +76,10 @@ export default async function ScanPage({
   searchParams: Promise<{ severity?: string }>;
 }) {
   const { id } = await params;
-  const { severity = "all" } = await searchParams;
+  const asked = (await searchParams).severity ?? "all";
+  const severity = ["urgent", ...SEVERITIES].includes(asked) ? asked : "all";
   const path = `/scans/${encodeURIComponent(id)}`;
-  const result = await fetchApi<ScanDetail>(path);
+  const result = await fetchApi<ScanReport>(`${path}/summary`);
   if (!result.data) {
     if (result.status === 404) notFound();
     return <Unavailable message={result.error} />;
@@ -114,7 +118,8 @@ export default async function ScanPage({
     );
   }
 
-  const [comparison, project] = await Promise.all([
+  const [findings, comparison, project] = await Promise.all([
+    fetchApi<Page<FindingRow>>(`${path}/findings?severity=${severity}&limit=${FINDINGS_PAGE}`),
     fetchApi<ScanComparison>(`${path}/compare`),
     scan.project_id ? fetchApi<Project>(`/projects/${scan.project_id}`) : null,
   ]);
@@ -174,7 +179,9 @@ export default async function ScanPage({
                 />
                 {name}
               </dt>
-              <dd className="mt-1 text-4xl font-light tracking-tight">{scan.severity_counts[name] ?? 0}</dd>
+              <dd className="mt-1 text-4xl font-light tracking-tight">
+                {(scan.severity_counts[name] ?? 0).toLocaleString("en")}
+              </dd>
             </div>
           ))}
         </dl>
@@ -182,14 +189,17 @@ export default async function ScanPage({
         <div className="grid grid-cols-1 items-start gap-3 lg:grid-cols-12">
           <section className="card min-w-0 p-5 sm:p-6 lg:col-span-8">
             <h2 className="mb-4 text-lg font-medium tracking-tight">Findings</h2>
-            {scan.findings.length === 0 ? (
+            {!findings.data ? (
+              <Notice>{findings.error}</Notice>
+            ) : scan.findings_count === 0 ? (
               <Empty icon={ShieldCheck} title="No findings">
                 Nothing matched in the {plural(coverage.files_scanned, "file")} that were read.
               </Empty>
             ) : (
               <Findings
                 scanId={scan.id}
-                findings={scan.findings}
+                counts={scan.severity_counts}
+                first={findings.data}
                 initialFilter={severity}
                 fixable={fixable}
               />
@@ -210,8 +220,10 @@ export default async function ScanPage({
                       ["Fixed", changes.counts.fixed],
                       ["Same", changes.counts.unchanged],
                     ].map(([label, value]) => (
-                      <div key={label} className="tile px-2 py-3">
-                        <dd className="text-2xl font-light">{value}</dd>
+                      <div key={label} className="tile min-w-0 px-1 py-3">
+                        <dd className={`font-light leading-8 ${Number(value) > 999 ? "text-lg" : "text-2xl"}`}>
+                          {value?.toLocaleString("en")}
+                        </dd>
                         <dt className="text-xs text-muted">{label}</dt>
                       </div>
                     ))}
@@ -231,7 +243,7 @@ export default async function ScanPage({
             <section className="card p-5 sm:p-6">
               <CardHeading
                 title="What was read"
-                note={`${coverage.files_scanned} of ${plural(coverage.files_discovered, "file")} · ${formatBytes(coverage.bytes_scanned)}`}
+                note={`${coverage.files_scanned.toLocaleString("en")} of ${plural(coverage.files_discovered, "file")} · ${formatBytes(coverage.bytes_scanned)}`}
               />
               {skipped.length > 0 ? (
                 <>

@@ -5,18 +5,28 @@ import { AutoRefresh } from "@/components/auto-refresh";
 import { ProjectActions } from "@/components/projects/project-actions";
 import { ScanList } from "@/components/scans/scan-list";
 import { CardHeading, Empty, Notice, PageTitle, Unavailable } from "@/components/ui/primitives";
+import { Pager, pageNumber } from "@/components/ui/pager";
 import { Time } from "@/components/ui/time";
 import { isActive, plural, type Page, type Project, type ScanSummary } from "@/lib/api";
 import { fetchApi } from "@/lib/server";
 
 export const metadata = { title: "Project" };
 
-export default async function ProjectPage({ params }: { params: Promise<{ id: string }> }) {
+const SIZE = 25;
+
+export default async function ProjectPage({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ id: string }>;
+  searchParams: Promise<{ page?: string }>;
+}) {
+  const page = pageNumber((await searchParams).page);
   const { id } = await params;
   if (!/^\d{1,9}$/.test(id)) notFound();
   const [result, scans] = await Promise.all([
     fetchApi<Project>(`/projects/${id}`),
-    fetchApi<Page<ScanSummary>>(`/scans?project_id=${id}&limit=50`),
+    fetchApi<Page<ScanSummary>>(`/scans?project_id=${id}&limit=${SIZE}&offset=${(page - 1) * SIZE}`),
   ]);
   if (!result.data) {
     if (result.status === 404) notFound();
@@ -65,13 +75,14 @@ export default async function ProjectPage({ params }: { params: Promise<{ id: st
         {!scans.data ? (
           <Notice>{scans.error}</Notice>
         ) : scans.data.items.length === 0 ? (
-          <Empty icon={ScanLine} title="No scans yet" />
+          <Empty icon={ScanLine} title={scans.data.total > 0 ? "No more scans" : "No scans yet"} />
         ) : (
           <div className="mt-2">
             <ScanList scans={scans.data.items} />
           </div>
         )}
       </section>
+      <Pager page={page} size={SIZE} total={scans.data?.total ?? 0} path={`/projects/${id}`} />
     </>
   );
 }

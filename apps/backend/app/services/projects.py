@@ -10,7 +10,7 @@ import zlib
 from pathlib import Path, PurePosixPath
 from uuid import uuid4
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings
@@ -85,6 +85,29 @@ def _file_digest(path: Path) -> str:
         return hashlib.file_digest(handle, "sha256").hexdigest()
 
 
+def list_projects(
+    session: Session, owner_id: int, *, limit: int, offset: int, query: str = ""
+) -> tuple[list[Project], int]:
+    """One page of a person's projects, the ones changed last first."""
+    filters = [Project.owner_id == owner_id]
+    for word in query.split()[:10]:
+        filters.append(
+            or_(
+                Project.name.icontains(word, autoescape=True),
+                Project.repository_name.icontains(word, autoescape=True),
+            )
+        )
+    total = session.scalar(select(func.count()).select_from(Project).where(*filters))
+    rows = session.scalars(
+        select(Project)
+        .where(*filters)
+        .order_by(Project.updated_at.desc(), Project.id.desc())
+        .limit(limit)
+        .offset(offset)
+    ).all()
+    return [*rows], int(total or 0)
+
+
 class ProjectService:
     def __init__(
         self,
@@ -105,18 +128,8 @@ class ProjectService:
             raise ProjectNotFoundError(f"Project {project_id} was not found.")
         return project
 
-    def list(self, *, limit: int, offset: int) -> tuple[list[Project], int]:
-        total = self.session.scalar(
-            select(func.count()).select_from(Project).where(Project.owner_id == self.owner_id)
-        )
-        rows = self.session.scalars(
-            select(Project)
-            .where(Project.owner_id == self.owner_id)
-            .order_by(Project.updated_at.desc(), Project.id.desc())
-            .limit(limit)
-            .offset(offset)
-        ).all()
-        return [*rows], int(total or 0)
+    def list(self, *, limit: int, offset: int, query: str = "") -> tuple[list[Project], int]:
+        return list_projects(self.session, self.owner_id, limit=limit, offset=offset, query=query)
 
     def upload(self, archive: Path, name: str, *, project_id: int | None = None) -> Project:
         """Store an uploaded ZIP as a new project, or as a new version of one."""

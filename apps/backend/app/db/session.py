@@ -26,18 +26,25 @@ class Database:
         connect_args = (
             {"check_same_thread": False, "timeout": 30} if url.startswith("sqlite") else {}
         )
-        self.engine = create_engine(url, pool_pre_ping=True, connect_args=connect_args)
+        # FastAPI runs up to 40 requests at once, each with its own connection,
+        # and the scan workers need some too. A smaller pool makes them queue, and
+        # connections above pool_size are opened anew each time.
+        pool = {} if ":memory:" in url else {"pool_size": 40, "max_overflow": 10}
+        self.engine = create_engine(url, pool_pre_ping=True, connect_args=connect_args, **pool)
         if url.startswith("sqlite"):
-            event.listen(self.engine, "connect", self._enable_sqlite_foreign_keys)
+            event.listen(self.engine, "connect", self._configure_sqlite)
         self._session_factory = sessionmaker(
             bind=self.engine, expire_on_commit=False, autoflush=False
         )
 
     @staticmethod
-    def _enable_sqlite_foreign_keys(dbapi_connection: Any, _connection_record: Any) -> None:
+    def _configure_sqlite(dbapi_connection: Any, _connection_record: Any) -> None:
         cursor = dbapi_connection.cursor()
         try:
             cursor.execute("PRAGMA foreign_keys=ON")
+            # Lets people read while a scan is being saved.
+            cursor.execute("PRAGMA journal_mode=WAL")
+            cursor.execute("PRAGMA synchronous=NORMAL")
         finally:
             cursor.close()
 

@@ -11,7 +11,6 @@ export const FINISH_CLASS: Record<CardFinish, string> = {
 };
 
 /** A project keeps its colour on every page, however the list is sorted. */
-export function finishes(projects: { id: number }[]): Map<number, CardFinish> {
-  const ids = projects.map((project) => project.id).sort((a, b) => a - b);
-  return new Map(ids.map((id, index) => [id, FINISHES[index % FINISHES.length]!]));
+export function finishOf(project: { number: number }): CardFinish {
+  return FINISHES[(project.number - 1) % FINISHES.length]!;
 }

@@ -12,6 +12,8 @@ from app.schemas.scan import ScanSummary
 
 class OverviewProject(BaseModel):
     id: int
+    # Its place among the owner's projects, oldest first. The web app colours by it.
+    number: int
     name: str
     source_type: str
     score: int | None
@@ -33,6 +35,23 @@ class OverviewFinding(BaseModel):
     fix_status: str | None
 
 
+class OverviewProjectPage(BaseModel):
+    items: list[OverviewProject]
+    total: int
+
+
+class ActivitySlot(BaseModel):
+    """Scans started within one quarter of an hour.
+
+    The browser adds them up by its own local day. Every time zone starts its
+    day on a quarter of an hour.
+    """
+
+    start: datetime
+    scans: int
+    failed: int
+
+
 class OverviewActivity(BaseModel):
     id: str
     label: str
@@ -52,4 +71,5 @@ class Overview(BaseModel):
     pending_fixes_total: int
     priorities: list[OverviewFinding]
     activity: list[OverviewActivity]
+    activity_slots: list[ActivitySlot]
     latest_scan: ScanSummary | None

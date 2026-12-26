@@ -57,12 +57,6 @@
   .wallet-frame {
     container-type: inline-size;
     width: 100%;
-    max-width: 480px;
-  }
-  @screen lg {
-    .wallet-frame {
-      max-width: none;
-    }
   }
   .wallet {
     --u: calc(100cqw / 440);
@@ -74,6 +68,13 @@
     border-radius: calc(30 * var(--u));
     background: #c4c5cb;
     transition: height 0.38s cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+  /* A wide wallet on a tablet shows less of each card, or it would fill the screen. */
+  @media (min-width: 560px) and (max-width: 1023px) {
+    .wallet {
+      --peek: calc(40 * var(--u));
+      --extra: calc(32 * var(--u));
+    }
   }
   .wallet::before {
     content: "";
@@ -112,6 +113,7 @@
     gap: 12px;
     height: var(--peek);
     font-size: max(14px, calc(17 * var(--u)));
+    line-height: 1.4;
     font-weight: 600;
   }
   .wallet-card-more {
@@ -150,10 +152,14 @@
     line-height: 1;
     letter-spacing: -0.045em;
   }
+  .wallet-value[data-long="true"] {
+    font-size: calc(58 * var(--u));
+  }
   .wallet-label {
     @apply truncate text-muted;
     margin-top: calc(8 * var(--u));
     font-size: max(13px, calc(16 * var(--u)));
+    line-height: 1.4;
   }
   .wallet-link {
     @apply absolute inline-flex h-9 items-center gap-1.5 rounded-full bg-white px-3.5 text-[13px] font-medium shadow-pill hover:bg-fill;
@@ -174,6 +180,20 @@
     border-radius: calc(12 * var(--u)) calc(12 * var(--u)) 0 0;
     transform: translateX(-50%);
     pointer-events: auto;
+  }
+
+  /* In a narrow wallet the link moves below the number, beside its label. */
+  @container (max-width: 420px) {
+    .wallet-link {
+      top: auto;
+      bottom: calc(38 * var(--u));
+    }
+    .wallet-label {
+      margin-top: 14px;
+    }
+    .wallet:has(.wallet-link) .wallet-label {
+      max-width: calc(100% - 140px);
+    }
   }
 
   /* A wallet with one card, for lists of projects. */
