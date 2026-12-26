@@ -1,14 +1,15 @@
-from pydantic import BaseModel, ConfigDict
-from datetime import datetime
 from typing import Optional
-from enum import Enum
 
-class FindingStatus(str, Enum):
-    OPEN = 'open'
-    FIXED = 'fixed'
-    IGNORED = 'ignored'
+from pydantic import BaseModel, ConfigDict
 
-class FindingBase(BaseModel):
+from app.models.all_models import FindingStatus
+from app.schemas.common import UTCDatetime
+
+
+class FindingResponse(BaseModel):
+    id: int
+    scan_id: int
+    project_id: int
     rule_id: str
     category: str
     severity: str
@@ -18,13 +19,6 @@ class FindingBase(BaseModel):
     description: str
     evidence_reference: Optional[str] = None
     remediation: Optional[str] = None
-
-class FindingCreate(FindingBase):
-    scan_id: int
-
-class FindingResponse(FindingBase):
-    id: int
-    scan_id: int
     status: FindingStatus
-    created_at: datetime
-    model_config = ConfigDict(from_//_s attributes=True)
+    created_at: UTCDatetime
+    model_config = ConfigDict(from_attributes=True)

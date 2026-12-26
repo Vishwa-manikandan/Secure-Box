@@ -1,34 +1,24 @@
-"use client";
-import React from 'react';
-import { Finding } from '@/types';
+import { ChevronDown } from 'lucide-react';
+import type { Finding } from '@/types';
 import { SeverityIndicator } from './SeverityIndicator';
-import { FileText, AlertCircle, CheckCircle2, Clock } from 'lucide-react';
+import { cn } from '@/lib/utils';
 
-export const FindingRow = ({ finding }: { finding: Finding }) => {
-  return (
-    <div className="group flex items-center justify-between p-3 border-b border-border hover:bg-muted/50 transition-colors cursor-pointer">
-      <div className="flex items-center gap-4 overflow-hidden">
-        <div className="flex-shrink-0">
-          {finding.status === 'Fixed' ? (
-            <CheckCircle2 className="w-4 h-4 text-green-500" />
-          ) : finding.status === 'Ignored' ? (
-            <Clock className="w-4 h-4 text-muted-foreground" />
-          ) : (
-            <AlertCircle className="w-4 h-4 text-red-500" />
-          )}
-        </div>
-        <div className="flex flex-col overflow-hidden">
-          <span className="text-sm font-medium truncate">{finding.title}</span>
-          <div className="flex items-center gap-2 text-xs text-muted-foreground">
-            <FileText className="w-3 h-3" />
-            <span className="truncate">{finding.file}:{finding.line}</span>
-          </div>
-        </div>
+export const FindingRow = ({ finding }: { finding: Finding }) => (
+  <details className="group">
+    <summary className="flex items-center gap-4 px-5 py-4 list-none [&::-webkit-details-marker]:hidden hover:bg-background/60 -outline-offset-4">
+      <div className="min-w-0 flex-1">
+        <p className={cn('font-medium', finding.status !== 'Open' && 'text-muted-foreground')}>{finding.title}</p>
+        <p className="text-sm text-muted-foreground break-words">{finding.repository}/{finding.file}, line {finding.line}</p>
       </div>
-      <div className="flex items-center gap-4">
+      <div className="flex flex-col sm:flex-row items-end sm:items-center gap-1 sm:gap-4">
         <SeverityIndicator severity={finding.severity} />
-        <span className="text-xs text-muted-foreground w-16 text-right">{finding.status}</span>
+        <span className="text-sm text-muted-foreground sm:w-14">{finding.status}</span>
       </div>
+      <ChevronDown aria-hidden className="w-4 h-4 shrink-0 text-muted-foreground group-open:rotate-180" />
+    </summary>
+    <div className="px-5 pb-5 text-sm max-w-[65ch] space-y-1">
+      <p>{finding.description}</p>
+      {finding.evidence && <p className="text-muted-foreground">Value found: {finding.evidence}</p>}
     </div>
-  );
-};
+  </details>
+);

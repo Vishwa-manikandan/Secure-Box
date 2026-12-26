@@ -4,7 +4,7 @@ import { SecurityMetric as MetricType } from '@/types';
 import { cn } from '@/lib/utils';
 import { TrendingUp, TrendingDown, Minus } from 'lucide-react';
 
-export const SecurityMetric = ({ label, value, trend, severity }: MetricType & { className?: string }) => {
+export const SecurityMetric = ({ label, value, trend, severity, className }: MetricType & { className?: string }) => {
   const trendIcon = {
     up: <TrendingUp className="w-3 h-3 text-red-500" />,
     down: <TrendingDown className="w-3 h-3 text-green-500" />,

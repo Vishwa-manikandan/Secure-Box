@@ -22,16 +22,25 @@ Build a professional platform that enables developers to:
 ## Getting Started
 
 ### Backend Setup
-1. `cd backend`
-2. `python -m venv .venv`
-3. `source .venv/bin/activate` (or `.venv\Scripts\activate` on Windows)
-4. `pip install -r requirements.txt`
-5. `uvicorn app.main:app --reload`
+1. `cp .env.example .env` and set `SECRET_KEY` to a random value
+2. `cd backend`
+3. `python -m venv .venv`
+4. `source .venv/bin/activate` (or `.venv\Scripts\activate` on Windows)
+5. `pip install -r requirements.txt`
+6. `uvicorn app.main:app --reload`
+
+Public GitHub repositories can be scanned right away. For private ones, set
+`GITHUB_TOKEN` in `.env` to a fine-grained token with read-only "Contents" access.
+
+The database tables are created on first start. Run the tests with `pytest`.
+
+The API has no sign-in and can scan any folder its user can read. Keep it on
+`localhost` (the default) and do not expose it to a network.
 
 ### Frontend Setup
 1. `cd frontend`
 2. `npm install`
-3. `npm run dev`
+3. `npm run dev`, then open http://localhost:3000 and add a repository
 
 ## Contributing
 See [CONTRIBUTING.md](CONTRIBUTING.md) for details.

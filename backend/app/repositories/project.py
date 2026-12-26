@@ -1,34 +1,43 @@
-from sqlalchemy.ext.asyncio import AsyncSession
+from collections.abc import Sequence
+
 from sqlalchemy import select
-from backend.app.models.all_models import Project
-from backend.app.schemas.project import ProjectCreate, ProjectUpdate
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.models.all_models import Project
+from app.schemas.project import ProjectCreate, ProjectUpdate
+
 
 class ProjectRepository:
     def __init__(self, session: AsyncSession):
         self.session = session
+
     async def create(self, data: ProjectCreate) -> Project:
         project = Project(**data.model_dump())
         self.session.add(project)
         await self.session.commit()
         await self.session.refresh(project)
         return project
+
     async def get(self, id: int) -> Project | None:
-        result = await self.session.execute(select(Project).where(Project.id == id))
-        return result.scalar_one_or_none()
-    async def list(self, limit: int = 100, offset: int = 0):
-        result = await self.session.execute(select(Project).offset(offset).limit(limit))
+        return await self.session.get(Project, id)
+
+    async def get_by_path(self, path: str) -> Project | None:
+        result = await self.session.execute(select(Project).where(Project.repository_path == path))
+        return result.scalars().first()
+
+    async def list(self, limit: int = 100, offset: int = 0) -> Sequence[Project]:
+        result = await self.session.execute(
+            select(Project).order_by(Project.id).offset(offset).limit(limit)
+        )
         return result.scalars().all()
-    async def update(self, id: int, data: ProjectUpdate) -> Project | None:
-        project = await self.get(id)
-        if not project: return None
-        update_data = data.model_dump(exclude_unset=True)
-        for key, value in update_data.items(): setattr(project, key, value)
+
+    async def update(self, project: Project, data: ProjectUpdate) -> Project:
+        for key, value in data.model_dump().items():
+            setattr(project, key, value)
         await self.session.commit()
         await self.session.refresh(project)
         return project
-    async def delete(self, id: int) -> bool:
-        project = await self.get(id)
-        if not project: return False
-        self.session.delete(project)
+
+    async def delete(self, project: Project) -> None:
+        await self.session.delete(project)
         await self.session.commit()
-        return True
