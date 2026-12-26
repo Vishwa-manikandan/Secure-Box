@@ -21,6 +21,8 @@ class SecretRule:
     group: int = 0
     min_entropy: float = 0.0
     confidence: int = 95
+    # Only for ``.env`` files, where values are usually written without quotes.
+    env_files_only: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -172,6 +174,50 @@ SECRET_RULES: tuple[SecretRule, ...] = (
         group=1,
         min_entropy=3.0,
         confidence=65,
+    ),
+    SecretRule(
+        rule=Rule(
+            id="SECRET-DATABASE-URL",
+            title="Database password in a URL",
+            severity=Severity.HIGH,
+            category="secret",
+            description="A database connection URL contains the password.",
+            remediation=(
+                "Change the database password and load the URL from an environment variable."
+            ),
+            cwe="CWE-798",
+        ),
+        # Default passwords of local databases are left out.
+        pattern=re.compile(
+            r"(?i)\b(?:postgres(?:ql)?|mysql|mariadb|mongodb|rediss?|amqps?)(?:\+\w{1,20})?://"
+            r"[^\s:/@'\"]{0,128}:"
+            r"(?!(?:postgres|password|passwd|pass|secret|root|admin|guest|test)@)"
+            r"([^\s:/@'\"${}<>]{1,256})@[^\s/'\"]"
+        ),
+        group=1,
+        min_entropy=1.5,
+        confidence=85,
+    ),
+    SecretRule(
+        rule=Rule(
+            id="SECRET-ENV-FILE",
+            title="Credential in an .env file",
+            severity=Severity.HIGH,
+            category="secret",
+            description="An .env file with a password, token or key is part of the project.",
+            remediation=(
+                "Replace the value, remove the file from history and add it to .gitignore."
+            ),
+            cwe="CWE-798",
+        ),
+        pattern=re.compile(
+            r"(?im)^[ \t]*(?:export[ \t]+)?\w{0,60}(?:secret|token|password|passwd|pwd|key)\w{0,60}"
+            r"[ \t]*=[ \t]*['\"]?([^\s'\"#]{8,512})"
+        ),
+        group=1,
+        min_entropy=2.5,
+        confidence=70,
+        env_files_only=True,
     ),
 )
 

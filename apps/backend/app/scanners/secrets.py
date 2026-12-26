@@ -50,6 +50,14 @@ def is_placeholder(value: str) -> bool:
     return any(hint in lowered for hint in PLACEHOLDER_HINTS)
 
 
+def is_env_file(relative_path: str) -> bool:
+    """True for ``.env`` and ``.env.production``, but not for templates such as ``.env.example``."""
+    name = relative_path.rsplit("/", 1)[-1].lower()
+    return (name == ".env" or name.startswith(".env.")) and not name.endswith(
+        (".example", ".sample", ".template", ".dist")
+    )
+
+
 def _line_bounds(text: str, offset: int) -> tuple[int, int, int]:
     """Return (line_number, line_start, line_end) for an offset in text."""
     line_number = text.count("\n", 0, offset) + 1
@@ -69,7 +77,10 @@ def scan_for_secrets(
     flagged_lines: set[int] = set()
 
     # Specific rules first so the generic rule does not duplicate them.
+    env_file = is_env_file(relative_path)
     for secret_rule in rules:
+        if secret_rule.env_files_only and not env_file:
+            continue
         for match in secret_rule.pattern.finditer(text):
             raw = match.group(secret_rule.group)
             if not raw:
@@ -97,7 +108,5 @@ def scan_for_secrets(
                 )
             )
             flagged_lines.add(line_number)
-            if secret_rule.group == 1:
-                break
 
     return findings
