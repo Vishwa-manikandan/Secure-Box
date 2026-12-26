@@ -5,7 +5,7 @@ import { useState } from "react";
 import { Loader2 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
-import { Notice } from "@/components/ui/primitives";
+import { Notice, SheetNotice } from "@/components/ui/primitives";
 import { safeNext } from "@/lib/api";
 import { api, markSessionFresh, messageOf } from "@/lib/client";
 
@@ -14,11 +14,13 @@ export function AuthForm({
   next,
   minLength,
   canRegister,
+  sheetNotice = false,
 }: {
   mode: "login" | "register";
   next?: string;
   minLength: number;
   canRegister: boolean;
+  sheetNotice?: boolean;
 }) {
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
@@ -73,6 +75,7 @@ export function AuthForm({
             <p id="password-hint" className="mt-1.5 text-xs text-muted">At least {minLength} characters</p>
           ) : null}
         </div>
+        {sheetNotice ? <SheetNotice /> : null}
         {error ? <Notice>{error}</Notice> : null}
         <Button type="submit" className="w-full" disabled={pending}>
           {pending ? <Loader2 className="animate-spin" aria-hidden /> : null}

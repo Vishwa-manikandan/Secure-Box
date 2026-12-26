@@ -43,7 +43,7 @@ from app.services.projects import ProjectService
 router = APIRouter(prefix="/auth", tags=["auth"])
 
 
-def _throttle(request: Request) -> LoginThrottle:
+async def _throttle(request: Request) -> LoginThrottle:
     return cast(LoginThrottle, request.app.state.login_throttle)
 
 
@@ -69,6 +69,7 @@ def options(settings: SettingsDep) -> AuthOptions:
         private_repositories=settings.github_credentials_key is not None,
         local_scan_enabled=settings.local_scan_enabled,
         max_upload_bytes=settings.max_upload_bytes,
+        accounts_in_google_sheet=settings.google_sheet_id is not None,
     )
 
 

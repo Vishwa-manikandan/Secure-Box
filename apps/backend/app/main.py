@@ -20,6 +20,7 @@ from app.core.logging import configure_logging
 from app.db.session import Database
 from app.services.accounts import LoginThrottle
 from app.services.scan_runner import ScanRunner
+from app.services.user_sheet import UserSheetSync, open_sheet, user_rows
 
 logger = logging.getLogger("securebox.api")
 
@@ -30,6 +31,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        sheet = open_sheet(settings)
         database = Database(settings.database_url)
         if settings.environment == "test":
             database.create_all()
@@ -42,6 +44,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.login_throttle = LoginThrottle(
             settings.login_max_failures, settings.login_window_seconds
         )
+        sheet_sync = (
+            UserSheetSync(
+                sheet, lambda: user_rows(database), settings.google_sheet_interval_seconds
+            )
+            if sheet is not None
+            else None
+        )
+        if sheet_sync is not None:
+            sheet_sync.start()
         logger.info(
             "api.startup",
             extra={"context": {"environment": settings.environment, "prefix": settings.api_prefix}},
@@ -49,6 +60,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         try:
             yield
         finally:
+            if sheet_sync is not None:
+                sheet_sync.shutdown()
             runner.shutdown()
             database.dispose()
 

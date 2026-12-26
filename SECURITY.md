@@ -31,6 +31,9 @@ vulnerability.
 - **Redaction.** Secret values are masked before they are stored, logged or returned. A suggested
   patch never contains a line with a detected secret.
 - **Limits.** File size, file count, findings and scan time are capped. Skipped files are listed.
+- **Google Sheet.** Off unless the operator sets it up. It holds names, emails, dates and counts,
+  never passwords, tokens, code or findings. Values are stored as plain text, so a name cannot run
+  as a formula. The sign-up page tells people about it.
 - **Start-up checks.** Production refuses SQLite, a missing secret key, plain HTTP, server-folder
   scans and test commands for uploaded code.
 
@@ -46,4 +49,6 @@ vulnerability.
 - Follow "Put it online" in the [README](README.md).
 - Keep the API off the public internet, behind the web app.
 - Encrypt and back up the database and the project folder.
+- If you use the Google Sheet, share it with as few people as possible, and keep the service
+  account key out of the repository. Google's version history can keep the rows of deleted accounts.
 - Close sign-up if the service is only for your team.

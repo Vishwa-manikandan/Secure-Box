@@ -66,6 +66,8 @@ class AuthOptions(BaseModel):
     private_repositories: bool
     local_scan_enabled: bool
     max_upload_bytes: int
+    # True when names, emails and activity counts are copied to a Google Sheet.
+    accounts_in_google_sheet: bool = False
 
 
 class GitHubTokenRequest(BaseModel):

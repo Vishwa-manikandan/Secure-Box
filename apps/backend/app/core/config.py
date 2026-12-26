@@ -8,6 +8,7 @@ wrapped in ``SecretStr`` so they cannot leak through logs or error pages.
 
 from __future__ import annotations
 
+import re
 import secrets
 from functools import lru_cache
 from pathlib import Path
@@ -106,6 +107,13 @@ class Settings(BaseSettings):
     max_workspace_bytes: int = Field(default=104_857_600, ge=1024)
     max_workspace_files: int = Field(default=10_000, ge=1)
 
+    # Optional list of accounts in a Google Sheet. The key is the JSON of a
+    # Google service account, or the path of the file that holds it.
+    google_sheet_id: str | None = None
+    google_sheet_tab: str = Field(default="Users", min_length=1, max_length=100)
+    google_service_account: SecretStr | None = None
+    google_sheet_interval_seconds: float = Field(default=60.0, ge=10, le=86_400)
+
     # Optional AI explanation for remediations. The engine works without it and
     # falls back to deterministic rule explanations.
     ai_enabled: bool = False
@@ -123,6 +131,24 @@ class Settings(BaseSettings):
     @classmethod
     def _parse_lists(cls, value: Any) -> Any:
         return _split_list(value)
+
+    @field_validator("google_sheet_id")
+    @classmethod
+    def _sheet_id_from_link(cls, value: str | None) -> str | None:
+        """Accept the address of the sheet as well as its bare ID."""
+        raw = (value or "").strip()
+        if "://" in raw:
+            raw = urlparse(raw).path.partition("/spreadsheets/d/")[2].partition("/")[0]
+        if raw and not re.fullmatch(r"[A-Za-z0-9_-]{20,100}", raw):
+            raise ValueError("google_sheet_id must be the ID or the link of a Google Sheet")
+        if value and value.strip() and not raw:
+            raise ValueError("google_sheet_id must be the ID or the link of a Google Sheet")
+        return raw or None
+
+    @field_validator("google_service_account")
+    @classmethod
+    def _empty_account_is_unset(cls, value: SecretStr | None) -> SecretStr | None:
+        return value if value is not None and value.get_secret_value().strip() else None
 
     @field_validator("app_origin")
     @classmethod
@@ -157,6 +183,8 @@ class Settings(BaseSettings):
             raise ValueError("refresh_token_ttl_seconds must exceed access_token_ttl_seconds")
         if self.ai_enabled and (self.ai_api_key is None or not self.ai_model):
             raise ValueError("ai_api_key and ai_model must be set when ai_enabled is true")
+        if (self.google_sheet_id is None) != (self.google_service_account is None):
+            raise ValueError("set both google_sheet_id and google_service_account, or neither")
         if self.github_credentials_key is not None:
             try:
                 Fernet(self.github_credentials_key.get_secret_value().encode("utf-8"))

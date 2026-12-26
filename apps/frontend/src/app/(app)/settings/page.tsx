@@ -4,7 +4,7 @@ import {
   PasswordForm,
   ProfileForm,
 } from "@/components/settings/settings-forms";
-import { PageTitle, Unavailable } from "@/components/ui/primitives";
+import { PageTitle, SheetNotice, Unavailable } from "@/components/ui/primitives";
 import type { AuthOptions, GitHubConnection, User } from "@/lib/api";
 import { fetchApi } from "@/lib/server";
 
@@ -28,6 +28,11 @@ export default async function SettingsPage() {
         <PasswordForm minLength={options.data.password_min_length} />
         <DeleteAccount />
       </div>
+      {options.data.accounts_in_google_sheet ? (
+        <div className="mt-4 px-1">
+          <SheetNotice />
+        </div>
+      ) : null}
     </>
   );
 }

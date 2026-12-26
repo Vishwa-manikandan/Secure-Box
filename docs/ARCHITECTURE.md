@@ -10,7 +10,8 @@ apps/frontend (Next.js 16)
   src/app/api/securebox/[...]  same-origin proxy to the API
 apps/backend (FastAPI)
   api/routes                   auth, github, projects, scans, reports, remediations, overview, rules
-  services                     accounts, projects, storage, scans, comparison, fixes, reports
+  services                     accounts, projects, storage, scans, comparison, fixes, reports,
+                               user sheet
   scanners                     file discovery, rules, secrets, personal data, packages
   remediation                  patch planner and private workspace
   db, migrations               SQLAlchemy models and Alembic
@@ -62,6 +63,18 @@ leaves out nearby lines that hold secrets.
 After approval, the project is copied to a private workspace. The digest must match, the line is
 changed, and the copy is scanned again. The fix is `verified` when the finding is gone and nothing
 new appeared.
+
+## Many projects and findings
+
+Lists are paged in the database: projects, scans, fixes and the findings of a scan. A page needs the
+same number of queries however much an account holds; `tests/test_heavy_accounts.py` checks that.
+
+## Google Sheet
+
+If it is set up, one thread builds the list of accounts every minute. When the list differs from the
+last one written, it replaces the whole tab. There is no queue of changes that could be lost or
+applied twice, and requests never wait for Google. After a failure it waits longer each time, up to
+15 minutes.
 
 ## Decisions
 

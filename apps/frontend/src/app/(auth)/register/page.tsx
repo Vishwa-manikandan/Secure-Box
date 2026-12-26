@@ -22,6 +22,7 @@ export default async function RegisterPage({
       next={next}
       minLength={options.data.password_min_length}
       canRegister={options.data.registration_enabled}
+      sheetNotice={options.data.accounts_in_google_sheet}
     />
   );
 }

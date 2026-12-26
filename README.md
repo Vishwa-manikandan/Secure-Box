@@ -10,13 +10,14 @@ personal data and outdated packages. Securebox never runs the code that it reads
   their own projects, scans and fixes.
 - **Projects.** Import a public GitHub repository, connect a token for private ones, or upload a
   ZIP. Get the latest version and scan again with one button.
-- **Scans.** 41 checks run in the background with live progress. The report lists every file
+- **Scans.** 43 checks run in the background with live progress. The report lists every file
   that was not read, and why. Export as Markdown, JSON or SARIF.
 - **Comparison.** Each scan shows what is new, fixed or back since the last one.
 - **Fixes.** For findings with a safe one-line change, Securebox suggests a patch. After you
   approve it, it changes a private copy, scans that copy again and gives you a patch file. Your
   repository stays as it is. Other findings come with steps to follow.
 - **Dashboard.** Security score, urgent findings, fixes that wait for you, and recent scans.
+- **List of accounts.** If you want, the operator's Google Sheet shows who signed up (see below).
 
 ## Limits to know about
 
@@ -78,7 +79,38 @@ a lost password, run this on the server:
 python -m app.manage reset-password person@example.com
 ```
 
-**Upgrading from an earlier version:** migration 0006 deletes stored fix suggestions, because the
+## See your users in a Google Sheet
+
+This is optional. One tab of a sheet then lists every account: ID, name, email, status, sign-up
+and last sign-in dates, number of projects and scans, and whether GitHub is connected. Passwords,
+tokens, code and findings are never sent.
+
+1. In the [Google Cloud console](https://console.cloud.google.com/), create a project and turn on
+   the **Google Sheets API**.
+2. Create a **service account** and download a **JSON key** for it. Keep that file private.
+3. Create a Google Sheet. Share it, as **Editor**, with the email address of the service account.
+4. Set these values for the API, then start it again:
+
+   | Setting | Value |
+   | --- | --- |
+   | `SECUREBOX_GOOGLE_SHEET_ID` | The link of the sheet, or its ID |
+   | `SECUREBOX_GOOGLE_SERVICE_ACCOUNT` | The path of the JSON key file, or its content on one line |
+
+5. Check it at once with this command. It says what is wrong if Google refuses:
+
+```bash
+python -m app.manage sync-sheet
+```
+
+Securebox makes a tab named `Users` and checks for changes every minute. If Google is down, people
+can still sign up, and the sheet catches up later. A deleted account disappears from the tab. The
+database stays the source, so do not edit that tab; use other tabs for your notes. Google keeps old
+versions of a sheet, so a removed row can still be in its version history. The sign-up and settings
+pages tell people about the list.
+
+## Upgrade
+
+**From a version before accounts:** migration 0006 deletes stored fix suggestions, because the
 old format could hold secrets from the scanned code. Scans and projects from before accounts
 existed have no owner, so nobody sees them. Import those projects again.
 
