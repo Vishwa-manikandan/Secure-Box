@@ -22,7 +22,7 @@ async def create_scan(payload: ScanCreate, background: BackgroundTasks, db: DB):
         scan = await ScanService(db).start_scan(project)
     except ScanInProgressError:
         raise HTTPException(409, "A scan of this project is already running")
-    background.add_task(execute_scan, scan.id, project.repository_path)
+    background.add_task(execute_scan, scan.id, project.source_type, project.repository_path)
     return scan
 
 

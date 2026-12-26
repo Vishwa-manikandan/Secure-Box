@@ -24,8 +24,10 @@ class RepoScanner:
         self.discovery = DiscoveryService(root_path)
         self.secret_detector = SecretDetector()
 
-    def run_full_scan(self) -> ScanResult:
+    def run_full_scan(self, already_skipped: dict[str, str] | None = None) -> ScanResult:
+        """already_skipped: files known to be in the repository but not in the folder, with the reason."""
         inventory = self.discovery.scan()
+        inventory.skipped_files.update(already_skipped or {})
         findings: list[SecretFinding] = []
         analyzed = 0
         for relative_path in inventory.files:

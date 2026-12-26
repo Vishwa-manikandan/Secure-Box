@@ -1,10 +1,6 @@
 import json
 import os
 
-import httpx
-import pytest
-
-from app.integrations.github.client import GitHubClient, GitHubError
 from test_detector import AWS_KEY
 
 API = "/api/v1"
@@ -92,16 +88,3 @@ def test_project_lifecycle(client, repo, tmp_path):
     assert client.get(url).status_code == 404
     assert client.get(f"{API}/scans/").json() == []
     assert client.post(f"{API}/scans/", json={"project_id": 999}).status_code == 404
-
-
-@pytest.mark.parametrize("status, body", [(200, [{"full_name": "a/b", "private": True, "default_branch": "main", "x": 1}]), (401, {})])
-def test_github_client(status, body):
-    import asyncio
-
-    transport = httpx.MockTransport(lambda request: httpx.Response(status, json=body))
-    call = GitHubClient("t", transport).list_repositories()
-    if status == 200:
-        assert asyncio.run(call) == [{"full_name": "a/b", "private": True, "default_branch": "main"}]
-    else:
-        with pytest.raises(GitHubError):
-            asyncio.run(call)

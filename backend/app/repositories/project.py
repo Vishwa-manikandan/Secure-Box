@@ -32,7 +32,7 @@ class ProjectRepository:
         return result.scalars().all()
 
     async def update(self, project: Project, data: ProjectUpdate) -> Project:
-        for key, value in data.model_dump(exclude_none=True).items():
+        for key, value in data.model_dump().items():
             setattr(project, key, value)
         await self.session.commit()
         await self.session.refresh(project)

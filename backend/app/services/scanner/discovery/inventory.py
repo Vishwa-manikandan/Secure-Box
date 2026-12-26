@@ -4,6 +4,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 
+class MissingFolderError(Exception):
+    pass
+
+
 @dataclass
 class RepoInventory:
     """What a scan will read, and everything it will not."""
@@ -41,7 +45,7 @@ class DiscoveryService:
 
     def scan(self) -> RepoInventory:
         if not self.root_path.is_dir():
-            raise FileNotFoundError("The repository folder no longer exists")
+            raise MissingFolderError("The repository folder no longer exists")
 
         inventory = RepoInventory()
 

@@ -78,11 +78,13 @@ export async function fetchOverview(): Promise<Overview> {
 
 export const startScan = (repositoryId: number) => request<unknown>('/scans/', { project_id: repositoryId });
 
-export const addRepository = (path: string) =>
-  request<ApiProject>('/projects/', {
-    name: path.trim().replace(/[\\/]+$/, '').split(/[\\/]/).pop() || path.trim(),
-    repository_path: path,
-  });
+export type Source = 'github' | 'local';
+
+export const addRepository = (source: Source, path: string) =>
+  request<ApiProject>('/projects/', { source_type: source, repository_path: path });
+
+/** Names to suggest. Empty when the backend has no GitHub token. */
+export const fetchGitHubRepositories = () => request<string[]>('/github/repos');
 
 export const openFindings = (findings: Finding[]) => findings.filter((f) => f.status === 'Open');
 

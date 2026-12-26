@@ -29,6 +29,9 @@ Build a professional platform that enables developers to:
 5. `pip install -r requirements.txt`
 6. `uvicorn app.main:app --reload`
 
+Public GitHub repositories can be scanned right away. For private ones, set
+`GITHUB_TOKEN` in `.env` to a fine-grained token with read-only "Contents" access.
+
 The database tables are created on first start. Run the tests with `pytest`.
 
 The API has no sign-in and can scan any folder its user can read. Keep it on

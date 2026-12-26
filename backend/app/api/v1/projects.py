@@ -3,7 +3,9 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import settings
 from app.database.session import get_db
+from app.integrations.github.client import GitHubClient, GitHubError
 from app.models.all_models import Project
 from app.repositories.project import ProjectRepository
 from app.schemas.project import ProjectCreate, ProjectResponse, ProjectUpdate
@@ -28,15 +30,20 @@ async def existing_project(project_id: int, projects: Projects) -> Project:
 ExistingProject = Annotated[Project, Depends(existing_project)]
 
 
-async def _require_unused_path(projects: ProjectRepository, path: str, own_id: int | None = None) -> None:
-    other = await projects.get_by_path(path)
-    if other and other.id != own_id:
-        raise HTTPException(409, f"This folder is already added as {other.name}")
-
-
 @router.post("/", response_model=ProjectResponse, status_code=status.HTTP_201_CREATED)
 async def create_project(payload: ProjectCreate, projects: Projects):
-    await _require_unused_path(projects, payload.repository_path)
+    if payload.source_type == "github":
+        try:
+            async with GitHubClient(settings.GITHUB_TOKEN) as github:
+                canonical = await github.canonical_name(payload.repository_path)
+        except GitHubError as e:
+            raise HTTPException(422, str(e))
+        if payload.name == payload.repository_path.split("/")[1]:
+            payload.name = canonical.split("/")[1]
+        payload.repository_path = canonical
+    other = await projects.get_by_path(payload.repository_path)
+    if other:
+        raise HTTPException(409, f"This repository is already added as {other.name}")
     return await projects.create(payload)
 
 
@@ -56,8 +63,6 @@ async def get_project(project: ExistingProject):
 
 @router.patch("/{project_id}", response_model=ProjectResponse)
 async def update_project(project: ExistingProject, payload: ProjectUpdate, projects: Projects):
-    if payload.repository_path:
-        await _require_unused_path(projects, payload.repository_path, project.id)
     return await projects.update(project, payload)
 
 

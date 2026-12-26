@@ -4,6 +4,7 @@ import tempfile
 # Settings are read on import, so these must be set before the app is loaded.
 _folder = tempfile.TemporaryDirectory()
 os.environ["SECRET_KEY"] = "test"
+os.environ["GITHUB_TOKEN"] = ""
 os.environ["DATABASE_URL"] = f"sqlite+aiosqlite:///{_folder.name}/test.db"
 
 import pytest

@@ -12,6 +12,8 @@ from app.models.all_models import Base
 from app.services.scan_service import fail_interrupted_scans
 
 logging.basicConfig(level=logging.INFO)
+# httpx logs full addresses, and GitHub puts a temporary token in those of private downloads.
+logging.getLogger("httpx").setLevel(logging.WARNING)
 logger = logging.getLogger("securebox")
 
 
@@ -29,7 +31,7 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.CORS_ORIGINS,
     allow_methods=["GET", "POST", "PATCH", "DELETE"],
-    allow_headers=["Content-Type", "X-GitHub-Token"],
+    allow_headers=["Content-Type"],
 )
 
 
