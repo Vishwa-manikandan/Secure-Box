@@ -4,9 +4,7 @@ import {
   Check,
   CircleHelp,
   Download,
-  FolderGit2,
   GitCompareArrows,
-  Package,
   ShieldCheck,
   Sparkles,
   Wrench,
@@ -15,7 +13,6 @@ import {
 import { AutoRefresh } from "@/components/auto-refresh";
 import { Activity } from "@/components/dashboard/activity";
 import { Greeting } from "@/components/dashboard/greeting";
-import { ScoreCard } from "@/components/dashboard/score-card";
 import { ApproveButton } from "@/components/fixes/fix-actions";
 import { ProposeFixButton } from "@/components/fixes/propose-fix-button";
 import { AddProject } from "@/components/projects/add-project";
@@ -26,11 +23,12 @@ import {
   CardHeading,
   Empty,
   FixPill,
-  Pill,
   SeverityPill,
   Unavailable,
 } from "@/components/ui/primitives";
 import { Time } from "@/components/ui/time";
+import { finishes } from "@/components/wallet/finish";
+import { Wallet } from "@/components/wallet/wallet";
 import { isActive, plural, type AuthOptions, type Overview, type User } from "@/lib/api";
 import { fetchApi } from "@/lib/server";
 import { cn } from "@/lib/utils";
@@ -63,7 +61,8 @@ function brief(overview: Overview): string {
   return first + second;
 }
 
-const PROJECT_COLORS = ["surface-green", "surface-slate", "surface-orange"];
+/** The projects changed last. The rest are one click away. */
+const WALLET_CARDS = 5;
 
 export default async function DashboardPage() {
   const [overviewResult, user, options] = await Promise.all([
@@ -74,7 +73,7 @@ export default async function DashboardPage() {
   if (!overviewResult.data) return <Unavailable message={overviewResult.error} />;
   const overview = overviewResult.data;
   const { score, latest_scan: latest } = overview;
-  const urgent = (overview.open_findings.critical ?? 0) + (overview.open_findings.high ?? 0);
+  const colours = finishes(overview.projects);
   const fix = overview.pending_fixes[0];
   const firstName = (user.data?.display_name ?? "there").split(" ")[0] ?? "there";
   const change = overview.score_change;
@@ -92,7 +91,17 @@ export default async function DashboardPage() {
       </header>
 
       <div className="grid grid-cols-1 gap-3 lg:grid-cols-12">
-        <section className="card flex flex-col p-5 sm:p-6 lg:col-span-8" aria-label="Security brief">
+        <div className="lg:col-span-5 lg:row-span-2">
+          <Wallet
+            projects={overview.projects
+              .slice(0, WALLET_CARDS)
+              .map((project) => ({ ...project, finish: colours.get(project.id) ?? "cobalt" }))}
+            projectsTotal={overview.projects_total}
+            openTotal={score === null ? null : overview.open_total}
+          />
+        </div>
+
+        <section className="card flex flex-col p-5 sm:p-6 lg:col-span-7" aria-label="Security brief">
           <div className="flex items-center gap-3">
             <span className="surface-orange grid h-11 w-11 shrink-0 place-items-center rounded-full text-white">
               <Sparkles className="h-5 w-5" fill="currentColor" aria-hidden />
@@ -111,7 +120,14 @@ export default async function DashboardPage() {
             </div>
             {options.data ? <AddProject options={options.data} variant="light" size="sm" /> : null}
           </div>
-          <p className="my-6 flex-1 text-[22px] font-normal leading-snug tracking-[-0.015em] sm:text-2xl">
+          {score === null ? null : (
+            <p className="mt-5 text-muted">
+              Security score{" "}
+              <span className="font-medium text-ink">{score} of 100</span>
+              {change ? `, ${change > 0 ? "up" : "down"} ${Math.abs(change)} this week` : null}
+            </p>
+          )}
+          <p className="mb-6 mt-3 flex-1 text-[22px] font-normal leading-snug tracking-[-0.015em] sm:text-2xl">
             {brief(overview)}
           </p>
           <div className="flex flex-wrap items-center gap-2">
@@ -149,7 +165,7 @@ export default async function DashboardPage() {
           </div>
         </section>
 
-        <section className="card flex flex-col p-5 sm:p-6 lg:col-span-4">
+        <section className="card flex flex-col p-5 sm:p-6 lg:col-span-7">
           <div className="flex items-center gap-2.5">
             <h2 className="text-lg font-medium tracking-tight">Needs your approval</h2>
             {overview.pending_fixes_total > 0 ? (
@@ -199,48 +215,6 @@ export default async function DashboardPage() {
             </div>
           )}
         </section>
-
-        <div className="grid grid-cols-2 gap-3 lg:col-span-6">
-          <ScoreCard
-            title="Security score"
-            value={score}
-            surface={score === null ? "slate" : score >= 70 ? "green" : "orange"}
-            status={
-              score === null
-                ? "No data"
-                : score >= 85
-                  ? "Strong"
-                  : score >= 70
-                    ? "On track"
-                    : score >= 40
-                      ? "Needs work"
-                      : "At risk"
-            }
-            note={
-              score === null
-                ? "scan a project"
-                : change === null || change === 0
-                  ? "out of 100"
-                  : `${change > 0 ? "+" : "−"}${Math.abs(change)} this week`
-            }
-            gauge={score}
-            href="/projects"
-            linkLabel="See the score of each project"
-          />
-          <ScoreCard
-            title="Urgent findings"
-            value={score === null ? null : urgent}
-            surface={score === null ? "slate" : urgent > 0 ? "orange" : "green"}
-            status={score === null ? "No data" : urgent > 0 ? "Act now" : "Clear"}
-            note={score === null ? "scan a project" : `of ${overview.open_total} open`}
-            gauge={overview.open_total > 0 ? (urgent / overview.open_total) * 100 : null}
-            href={latest ? `/scans/${latest.id}` : "/scans"}
-            linkLabel="Open the latest scan"
-          />
-        </div>
-        <div className="grid grid-cols-1 lg:col-span-6">
-          <Activity activity={overview.activity} latest={latest} />
-        </div>
 
         <section className="card p-5 sm:p-6 lg:col-span-7">
           <CardHeading title="Top priorities" note="Most severe open findings first">
@@ -307,58 +281,9 @@ export default async function DashboardPage() {
           )}
         </section>
 
-        <section className="card flex flex-col p-5 sm:p-6 lg:col-span-5">
-          <CardHeading title="Projects" note={plural(overview.projects_total, "project")}>
-            <Link href="/projects" className={buttonVariants({ variant: "light", size: "sm" })}>
-              See all
-            </Link>
-          </CardHeading>
-          {overview.projects.length === 0 ? (
-            <Empty icon={FolderGit2} title="No projects yet">
-              Import a GitHub repository or upload a ZIP to begin.
-            </Empty>
-          ) : (
-            <ul className="mt-4 grid flex-1 grid-cols-2 gap-3 sm:grid-cols-3">
-              {overview.projects.slice(0, 3).map((project, index) => (
-                <li key={project.id} className={cn("flex", index === 2 && "hidden sm:flex")}>
-                  <Link
-                    href={`/projects/${project.id}`}
-                    className="tile flex min-h-44 w-full min-w-0 flex-col p-3.5 hover:bg-fill"
-                  >
-                    <span className="flex items-center justify-between gap-1">
-                      <span
-                        className={cn(
-                          "grid h-9 w-9 shrink-0 place-items-center rounded-full text-white",
-                          PROJECT_COLORS[index % PROJECT_COLORS.length],
-                        )}
-                      >
-                        {project.source_type === "github" ? (
-                          <FolderGit2 className="h-4 w-4" aria-hidden />
-                        ) : (
-                          <Package className="h-4 w-4" aria-hidden />
-                        )}
-                      </span>
-                      {project.score === null ? (
-                        <Pill>New</Pill>
-                      ) : (
-                        <Pill tone={project.score >= 70 ? "green" : project.score >= 40 ? "amber" : "red"}>
-                          {project.score}
-                          <span className="sr-only"> security score</span>
-                        </Pill>
-                      )}
-                    </span>
-                    <span className="mt-auto block truncate font-medium">{project.name}</span>
-                    <span className="block truncate text-xs text-muted">
-                      {project.findings_count === null
-                        ? "Not scanned yet"
-                        : plural(project.findings_count, "open finding")}
-                    </span>
-                  </Link>
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
+        <div className="grid grid-cols-1 lg:col-span-5">
+          <Activity activity={overview.activity} latest={latest} />
+        </div>
       </div>
     </>
   );

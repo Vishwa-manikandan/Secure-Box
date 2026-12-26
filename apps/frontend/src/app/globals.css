@@ -33,20 +33,158 @@
   .label {
     @apply mb-1.5 block text-[13px] font-medium text-ink;
   }
-  .surface-green {
-    background:
-      radial-gradient(90% 80% at 12% 6%, #dcef9c 0%, rgba(220, 239, 156, 0) 62%),
-      linear-gradient(150deg, #8fd05e 0%, #3da850 48%, #0f8a3c 100%);
-  }
   .surface-orange {
     background:
       radial-gradient(80% 70% at 10% 6%, #e8cfd6 0%, rgba(232, 207, 214, 0) 60%),
       linear-gradient(150deg, #f3a26a 0%, #ee6a24 50%, #d94a05 100%);
   }
-  .surface-slate {
-    background:
-      radial-gradient(90% 80% at 12% 6%, #d9dbe3 0%, rgba(217, 219, 227, 0) 62%),
-      linear-gradient(150deg, #a3a7b3 0%, #6d717d 55%, #50535d 100%);
+
+  /* Card colours. The bright part sits in the middle so that text at both ends stays readable. */
+  .finish-ember {
+    background: radial-gradient(58% 130% at 58% 20%, #ffe07a 0%, #ffab33 32%, #ec5a1d 66%, #c5300f 100%);
+  }
+  .finish-cobalt {
+    background: radial-gradient(62% 140% at 58% 20%, #4ba6ff 0%, #1c6cf0 42%, #1043c2 80%, #0b2f98 100%);
+  }
+  .finish-pine {
+    background: radial-gradient(62% 140% at 60% 20%, #6fe3b0 0%, #1aa57c 40%, #08705a 74%, #045043 100%);
+  }
+  .finish-plum {
+    background: radial-gradient(62% 140% at 56% 20%, #f79ad0 0%, #c64aa8 36%, #7d2389 74%, #541465 100%);
+  }
+
+  /* Every measure in the wallet is a multiple of --u, 1/440 of its width, so it scales as one object. */
+  .wallet-frame {
+    container-type: inline-size;
+    width: 100%;
+    max-width: 480px;
+  }
+  @screen lg {
+    .wallet-frame {
+      max-width: none;
+    }
+  }
+  .wallet {
+    --u: calc(100cqw / 440);
+    --peek: calc(58 * var(--u));
+    --extra: calc(46 * var(--u));
+    --pocket: calc(236 * var(--u));
+    position: relative;
+    height: calc(12 * var(--u) + var(--rows) * var(--peek) + var(--raised) * var(--extra) + var(--pocket));
+    border-radius: calc(30 * var(--u));
+    background: #c4c5cb;
+    transition: height 0.38s cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+  .wallet::before {
+    content: "";
+    position: absolute;
+    inset: calc(2 * var(--u)) calc(2 * var(--u)) calc(60 * var(--u));
+    border: calc(3 * var(--u)) dashed #f0f0f2;
+    border-bottom: 0;
+    border-radius: calc(28 * var(--u)) calc(28 * var(--u)) 0 0;
+  }
+  .wallet-card {
+    position: absolute;
+    top: calc(12 * var(--u) + var(--row) * var(--peek) + var(--above) * var(--extra));
+    left: calc(12 * var(--u));
+    right: calc(12 * var(--u));
+    display: flex;
+    flex-direction: column;
+    height: calc(172 * var(--u));
+    padding: 0 calc(22 * var(--u));
+    border-radius: calc(20 * var(--u));
+    color: #fff;
+    text-align: left;
+    box-shadow:
+      0 calc(-2 * var(--u)) calc(8 * var(--u)) rgba(17, 18, 20, 0.22),
+      inset 0 1px 0 rgba(255, 255, 255, 0.4);
+    transition: top 0.38s cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+  .wallet-card:focus-visible {
+    outline: 3px solid #fff;
+    outline-offset: calc(-6 * var(--u));
+  }
+  .wallet-card-top {
+    display: flex;
+    flex-shrink: 0;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    height: var(--peek);
+    font-size: max(14px, calc(17 * var(--u)));
+    font-weight: 600;
+  }
+  .wallet-card-more {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    font-size: max(12px, calc(14 * var(--u)));
+    font-weight: 500;
+    opacity: 0;
+    transition: opacity 0.2s;
+  }
+  .wallet-card[data-raised="true"] .wallet-card-more {
+    opacity: 1;
+  }
+  .wallet-pocket {
+    position: absolute;
+    inset: auto 0 0;
+    height: var(--pocket);
+    pointer-events: none;
+  }
+  .wallet-pocket > svg {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+  }
+  .wallet-total {
+    position: absolute;
+    left: calc(32 * var(--u));
+    right: calc(32 * var(--u));
+    bottom: calc(44 * var(--u));
+  }
+  .wallet-value {
+    font-size: calc(76 * var(--u));
+    font-weight: 400;
+    line-height: 1;
+    letter-spacing: -0.045em;
+  }
+  .wallet-label {
+    @apply truncate text-muted;
+    margin-top: calc(8 * var(--u));
+    font-size: max(13px, calc(16 * var(--u)));
+  }
+  .wallet-link {
+    @apply absolute inline-flex h-9 items-center gap-1.5 rounded-full bg-white px-3.5 text-[13px] font-medium shadow-pill hover:bg-fill;
+    right: calc(26 * var(--u));
+    top: calc(76 * var(--u));
+    pointer-events: auto;
+  }
+  .wallet-tab {
+    @apply bg-tab text-white hover:bg-tab-dark;
+    position: absolute;
+    bottom: 0;
+    left: 50%;
+    display: grid;
+    place-items: center;
+    width: calc(76 * var(--u));
+    height: calc(28 * var(--u));
+    min-height: 24px;
+    border-radius: calc(12 * var(--u)) calc(12 * var(--u)) 0 0;
+    transform: translateX(-50%);
+    pointer-events: auto;
+  }
+
+  /* A wallet with one card, for lists of projects. */
+  .pocket {
+    @apply flex w-full min-w-0 flex-col rounded-card bg-[#c4c5cb] p-1.5;
+  }
+  .pocket-card {
+    @apply flex h-20 items-start justify-between gap-3 rounded-[20px] px-4 pt-3.5 text-[15px] font-semibold text-white;
+  }
+  .pocket-front {
+    @apply relative -mt-7 flex flex-1 flex-col rounded-[20px] bg-gradient-to-b from-white to-[#ececef] px-4 pb-4 pt-5 group-hover:to-white;
   }
 }
 

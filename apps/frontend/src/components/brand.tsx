@@ -1,15 +1,12 @@
 import { cn } from "@/lib/utils";
 
+/** The wallet, closed. Keep in step with app/icon.svg. */
 export function Logo({ className }: { className?: string }) {
   return (
-    <span
-      className={cn("grid h-12 w-12 place-items-center rounded-[16px] bg-ink", className)}
-      aria-hidden
-    >
-      <svg viewBox="0 0 24 24" className="h-6 w-6">
-        <path d="M12 2l8 3.300v6.200c0 5-3.300 8.600-8 10.500-4.700-1.900-8-5.500-8-10.500V5.300L12 2z" fill="#fff" />
-        <rect x="10.600" y="7" width="2.800" height="9.500" rx="1.400" fill="#111214" />
-      </svg>
-    </span>
+    <svg viewBox="0 0 32 32" className={cn("h-12 w-12", className)} aria-hidden>
+      <path d="M2 9q0-6 6-6h16q6 0 6 6v8H2z" fill="#ec5a1d" />
+      <path d="M2 13q0-6 6-6h16q6 0 6 6v8H2z" fill="#231fd8" />
+      <path d="M2 17q0-5 5-5h2c3 0 3 4 7 4s4-4 7-4h2q5 0 5 5v7q0 5-5 5H7q-5 0-5-5z" fill="#111214" />
+    </svg>
   );
 }

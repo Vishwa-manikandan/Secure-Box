@@ -13,6 +13,7 @@ const config: Config = {
         line: "#e6e6e9",
         fill: "#ececef",
         accent: "#ff6a1a",
+        tab: { DEFAULT: "#231fd8", dark: "#1612ad" },
       },
       borderRadius: { card: "26px", frame: "36px" },
       fontFamily: {

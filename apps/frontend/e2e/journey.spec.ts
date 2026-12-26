@@ -138,3 +138,30 @@ test("search, rules, settings and account deletion work", async ({ page }) => {
   await expect(page).toHaveURL(/\/login/);
   expect(problems).toEqual([]);
 });
+
+test("the wallet shows each project's findings and opens it", async ({ page }) => {
+  await signUp(page);
+  const wallet = page.getByRole("region", { name: "Projects" });
+  await expect(wallet.getByText("Your projects will sit here as cards")).toBeVisible();
+  await expect(wallet.getByRole("button")).toHaveCount(0);
+
+  await uploadProject(page, "Runner", { "runner.py": VULNERABLE["shop/runner.py"] });
+  await page.goto("/");
+  await uploadProject(page, "Clean", { "a.py": "print('safe')\n" });
+  await page.goto("/");
+  const total = await wallet.locator(".wallet-value").innerText();
+  expect(Number(total)).toBeGreaterThan(0);
+
+  // The lower part of a card is behind the next one, so click the visible top.
+  const position = { x: 40, y: 15 };
+  await wallet.getByRole("button", { name: /^Clean/ }).click({ position });
+  await expect(wallet.locator(".wallet-value")).toHaveText("0");
+  await expect(wallet.getByText("Open in Clean")).toBeVisible();
+  await wallet.getByRole("button", { name: /^Runner/ }).click({ position });
+  await expect(wallet.locator(".wallet-value")).toHaveText(total);
+
+  await wallet.getByRole("button", { name: "Pull cards out" }).click();
+  await expect(wallet.locator('[data-raised="true"]')).toHaveCount(2);
+  await wallet.getByRole("link", { name: "Open project" }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Runner");
+});
