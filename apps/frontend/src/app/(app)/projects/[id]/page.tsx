@@ -3,6 +3,7 @@ import { ScanLine } from "lucide-react";
 
 import { AutoRefresh } from "@/components/auto-refresh";
 import { ProjectActions } from "@/components/projects/project-actions";
+import { ProjectSummary } from "@/components/projects/project-summary";
 import { ScanList } from "@/components/scans/scan-list";
 import { CardHeading, Empty, Notice, PageTitle, Unavailable } from "@/components/ui/primitives";
 import { Pager, pageNumber } from "@/components/ui/pager";
@@ -70,6 +71,7 @@ export default async function ProjectPage({
           <Notice>The last update failed: {project.last_sync_error}</Notice>
         </div>
       ) : null}
+      {page === 1 && scans.data ? <ProjectSummary scans={scans.data.items} /> : null}
       <section className="card p-5 sm:p-6">
         <CardHeading title="Scans" note={plural(scans.data?.total ?? 0, "scan")} />
         {!scans.data ? (
@@ -78,7 +80,7 @@ export default async function ProjectPage({
           <Empty icon={ScanLine} title={scans.data.total > 0 ? "No more scans" : "No scans yet"} />
         ) : (
           <div className="mt-2">
-            <ScanList scans={scans.data.items} />
+            <ScanList scans={scans.data.items} named={false} />
           </div>
         )}
       </section>

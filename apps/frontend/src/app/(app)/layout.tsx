@@ -1,11 +1,12 @@
 import Link from "next/link";
 
+import { ConfirmEmail } from "@/components/auth/confirm-email";
 import { Logo } from "@/components/brand";
 import { BottomBar, RailLinks } from "@/components/shell/nav-links";
 import { SessionKeeper } from "@/components/shell/session-keeper";
 import { UserMenu } from "@/components/shell/user-menu";
 import { Unavailable } from "@/components/ui/primitives";
-import type { User } from "@/lib/api";
+import type { AuthOptions, User } from "@/lib/api";
 import { fetchApi } from "@/lib/server";
 
 export const dynamic = "force-dynamic";
@@ -14,6 +15,10 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const user = await fetchApi<User>("/auth/me");
   const name = user.data?.display_name ?? user.data?.email ?? "You";
   const email = user.data?.email ?? "";
+  const unconfirmed =
+    user.data !== null &&
+    user.data.email_verified_at === null &&
+    (await fetchApi<AuthOptions>("/auth/options")).data?.email_enabled === true;
   return (
     <div className="min-h-dvh md:p-3">
       <a
@@ -41,6 +46,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
             </Link>
             <UserMenu name={name} email={email} className="h-10 w-10 rounded-full" />
           </div>
+          {unconfirmed ? <ConfirmEmail email={email} /> : null}
           {user.data ? children : <Unavailable message={user.error} />}
         </main>
       </div>

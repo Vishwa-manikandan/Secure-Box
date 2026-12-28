@@ -19,6 +19,7 @@ export default async function LoginPage({
       next={next}
       minLength={options.data.password_min_length}
       canRegister={options.data.registration_enabled}
+      canReset={options.data.email_enabled}
     />
   );
 }

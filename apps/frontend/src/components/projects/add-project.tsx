@@ -193,6 +193,16 @@ function AddProjectForm({ options }: { options: AuthOptions }) {
         </div>
       ) : null}
 
+      {options.package_check_enabled ? (
+        <p className="text-xs leading-5 text-muted">
+          Your code stays on this server. Only the names and versions of the packages it uses are
+          sent to{" "}
+          <a href="https://osv.dev" target="_blank" rel="noreferrer" className="underline underline-offset-2">
+            osv.dev
+          </a>
+          , a public database of known vulnerabilities.
+        </p>
+      ) : null}
       {error ? <Notice>{error}</Notice> : null}
       <Button type="submit" className="w-full" disabled={pending || !ready}>
         {pending ? <Loader2 className="animate-spin" aria-hidden /> : null}

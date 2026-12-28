@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useState } from "react";
 import { Loader2 } from "lucide-react";
 
+import { PasswordField } from "@/components/auth/password-field";
 import { Button } from "@/components/ui/button";
 import { Notice, SheetNotice } from "@/components/ui/primitives";
 import { safeNext } from "@/lib/api";
@@ -14,12 +15,14 @@ export function AuthForm({
   next,
   minLength,
   canRegister,
+  canReset = false,
   sheetNotice = false,
 }: {
   mode: "login" | "register";
   next?: string;
   minLength: number;
   canRegister: boolean;
+  canReset?: boolean;
   sheetNotice?: boolean;
 }) {
   const [name, setName] = useState("");
@@ -68,13 +71,20 @@ export function AuthForm({
           <label htmlFor="email" className="label">Email</label>
           <input id="email" type="email" className="field" required autoComplete="email" value={email} onChange={(event) => setEmail(event.target.value)} />
         </div>
-        <div>
-          <label htmlFor="password" className="label">Password</label>
-          <input id="password" type="password" className="field" required minLength={register ? minLength : undefined} autoComplete={register ? "new-password" : "current-password"} aria-describedby={register ? "password-hint" : undefined} value={password} onChange={(event) => setPassword(event.target.value)} />
-          {register ? (
-            <p id="password-hint" className="mt-1.5 text-xs text-muted">At least {minLength} characters</p>
-          ) : null}
-        </div>
+        <PasswordField
+          id="password"
+          label="Password"
+          value={password}
+          onChange={setPassword}
+          minLength={register ? minLength : undefined}
+          aside={
+            canReset ? (
+              <Link href="/forgot" className="text-[13px] text-muted underline underline-offset-4 hover:text-ink">
+                Forgot password?
+              </Link>
+            ) : null
+          }
+        />
         {sheetNotice ? <SheetNotice /> : null}
         {error ? <Notice>{error}</Notice> : null}
         <Button type="submit" className="w-full" disabled={pending}>

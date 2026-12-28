@@ -16,18 +16,20 @@ function relative(date: Date): string {
 }
 
 /** A time in the reader's own time zone, which only the browser knows. */
-export function Time({ value, style = "full" }: { value: string; style?: "full" | "relative" }) {
+export function Time({ value, style = "full" }: { value: string; style?: "full" | "relative" | "day" }) {
   const hydrated = useHydrated();
   const date = new Date(value);
   const text =
     style === "relative"
       ? relative(date)
-      : date.toLocaleString("en", { dateStyle: "medium", timeStyle: "short" });
+      : style === "day"
+        ? date.toLocaleDateString("en", { month: "short", day: "numeric" })
+        : date.toLocaleString("en", { dateStyle: "medium", timeStyle: "short" });
   if (hydrated) return <time dateTime={value}>{text}</time>;
   // Holds the space, so that the page does not jump when the real time appears.
   return (
     <time dateTime={value} className="invisible">
-      {style === "relative" ? "10 minutes ago" : "Dec 20, 2026, 10:00 AM"}
+      {{ relative: "10 minutes ago", day: "Dec 20", full: "Dec 20, 2026, 10:00 AM" }[style]}
     </time>
   );
 }

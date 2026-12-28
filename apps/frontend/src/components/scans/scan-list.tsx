@@ -5,7 +5,8 @@ import { ScanPill, SeveritySummary } from "@/components/ui/primitives";
 import { Time } from "@/components/ui/time";
 import { plural, type ScanSummary } from "@/lib/api";
 
-export function ScanList({ scans }: { scans: ScanSummary[] }) {
+/** `named` is false where every scan is of the same project. The time then tells them apart. */
+export function ScanList({ scans, named = true }: { scans: ScanSummary[]; named?: boolean }) {
   return (
     <ul className="divide-y divide-line">
       {scans.map((scan) => (
@@ -15,10 +16,16 @@ export function ScanList({ scans }: { scans: ScanSummary[] }) {
             className="-mx-2 flex items-center gap-3 rounded-2xl px-2 py-3.5 hover:bg-white"
           >
             <span className="min-w-0 flex-1">
-              <span className="block truncate font-medium">{scan.label ?? scan.target_name}</span>
+              <span className="block truncate font-medium">{named ? scan.label ?? scan.target_name : <Time value={scan.created_at} />}</span>
               <span className="block truncate text-xs text-muted">
-                <Time value={scan.created_at} /> · {plural(scan.files_scanned, "file")} read
+                {named ? (
+                  <>
+                    <Time value={scan.created_at} /> ·{" "}
+                  </>
+                ) : null}
+                {plural(scan.files_scanned, "file")} read
                 {scan.branch ? ` · ${scan.branch}` : ""}
+                {!named && scan.branch && scan.commit_sha ? ` · ${scan.commit_sha.slice(0, 7)}` : ""}
               </span>
             </span>
             <span className="hidden md:block">

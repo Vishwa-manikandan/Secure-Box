@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 
-const PUBLIC = new Set(["/login", "/register", "/session"]);
+const PUBLIC = new Set(["/login", "/register", "/session", "/forgot", "/reset", "/verify"]);
 
 /**
  * Send visitors without an access cookie to sign in. This only decides which

@@ -2,6 +2,8 @@ import { randomUUID } from "node:crypto";
 
 import { expect, type Page } from "@playwright/test";
 
+/** Where e2e/mail-server.mjs shows the emails it received. */
+export const MAIL_URL = "http://127.0.0.1:8026";
 export const PASSWORD = "correct horse battery";
 
 export async function signUp(page: Page, name = "Mona Lisa"): Promise<string> {

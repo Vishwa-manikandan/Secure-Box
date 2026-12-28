@@ -47,7 +47,13 @@ export function Activity({
           Open history
         </Link>
       </CardHeading>
-      <ol className="mb-4 mt-4 grid max-h-[280px] min-h-[176px] flex-1 grid-cols-7">
+      <div className="relative mb-4 mt-4 flex max-h-[280px] min-h-[176px] flex-1">
+        {now && total === 0 ? (
+          <p className="absolute inset-x-0 top-1/3 text-center text-[13px] text-muted">
+            {latest ? "No scans in the last 7 days" : "Your scans will show here, day by day"}
+          </p>
+        ) : null}
+      <ol className="grid flex-1 grid-cols-7">
         {days.map((day) => (
           <li
             key={day.key}
@@ -96,6 +102,7 @@ export function Activity({
           </li>
         ))}
       </ol>
+      </div>
       {latest ? (
         <Link
           href={`/scans/${latest.id}`}

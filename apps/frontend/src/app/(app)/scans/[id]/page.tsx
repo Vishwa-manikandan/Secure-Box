@@ -13,6 +13,7 @@ import {
   Notice,
   PageTitle,
   ScanPill,
+  SEVERITY_DOT,
   Unavailable,
 } from "@/components/ui/primitives";
 import { Time } from "@/components/ui/time";
@@ -77,7 +78,7 @@ export default async function ScanPage({
 }) {
   const { id } = await params;
   const asked = (await searchParams).severity ?? "all";
-  const severity = ["urgent", ...SEVERITIES].includes(asked) ? asked : "all";
+  const severity = ["urgent", "ignored", ...SEVERITIES].includes(asked) ? asked : "all";
   const path = `/scans/${encodeURIComponent(id)}`;
   const result = await fetchApi<ScanReport>(`${path}/summary`);
   if (!result.data) {
@@ -138,12 +139,13 @@ export default async function ScanPage({
           <>
             {scan.project_id ? (
               <Link href={`/projects/${scan.project_id}`} className="underline underline-offset-4 hover:text-ink">
-                {scan.target}
+                Open project
               </Link>
             ) : (
               scan.target
             )}{" "}
-            · <Time value={scan.created_at} /> · took {formatDuration(scan.duration_ms)}
+            · Scanned <Time value={scan.created_at} /> · took {formatDuration(scan.duration_ms)}
+            {scan.score === null ? "" : ` · Score ${scan.score} of 100`}
           </>
         }
       >
@@ -175,7 +177,7 @@ export default async function ScanPage({
               <dt className="flex items-center gap-2 text-[13px] capitalize text-muted">
                 <span
                   aria-hidden
-                  className={`h-2 w-2 rounded-full ${{ critical: "bg-red-600", high: "bg-orange-600", medium: "bg-amber-500", low: "bg-blue-600", info: "" }[name]}`}
+                  className={`h-2 w-2 rounded-full ${SEVERITY_DOT[name]}`}
                 />
                 {name}
               </dt>
@@ -191,7 +193,7 @@ export default async function ScanPage({
             <h2 className="mb-4 text-lg font-medium tracking-tight">Findings</h2>
             {!findings.data ? (
               <Notice>{findings.error}</Notice>
-            ) : scan.findings_count === 0 ? (
+            ) : scan.findings_count + scan.dismissed_count === 0 ? (
               <Empty icon={ShieldCheck} title="No findings">
                 Nothing matched in the {plural(coverage.files_scanned, "file")} that were read.
               </Empty>
@@ -199,6 +201,7 @@ export default async function ScanPage({
               <Findings
                 scanId={scan.id}
                 counts={scan.severity_counts}
+                ignored={scan.dismissed_count}
                 first={findings.data}
                 initialFilter={severity}
                 fixable={fixable}

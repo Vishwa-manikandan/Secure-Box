@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 
+import { PasswordField } from "@/components/auth/password-field";
 import { Button } from "@/components/ui/button";
 import { Notice } from "@/components/ui/primitives";
 import type { GitHubConnection, User } from "@/lib/api";
@@ -101,15 +102,8 @@ export function PasswordForm({ minLength }: { minLength: number }) {
           }
         }}
       >
-        <div>
-          <label htmlFor="current-password" className="label">Current password</label>
-          <input id="current-password" type="password" className="field" required autoComplete="current-password" value={current} onChange={(event) => setCurrent(event.target.value)} />
-        </div>
-        <div>
-          <label htmlFor="new-password" className="label">New password</label>
-          <input id="new-password" type="password" className="field" required minLength={minLength} autoComplete="new-password" aria-describedby="new-password-hint" value={next} onChange={(event) => setNext(event.target.value)} />
-          <p id="new-password-hint" className="mt-1.5 text-xs text-muted">At least {minLength} characters</p>
-        </div>
+        <PasswordField id="current-password" label="Current password" value={current} onChange={setCurrent} />
+        <PasswordField id="new-password" label="New password" value={next} onChange={setNext} minLength={minLength} />
         {form.notice}
         <Button type="submit" disabled={form.pending}>Change password</Button>
       </form>
@@ -209,10 +203,7 @@ export function DeleteAccount() {
           });
         }}
       >
-        <div>
-          <label htmlFor="delete-password" className="label">Your password</label>
-          <input id="delete-password" type="password" className="field" required autoComplete="current-password" value={password} onChange={(event) => setPassword(event.target.value)} />
-        </div>
+        <PasswordField id="delete-password" label="Your password" value={password} onChange={setPassword} />
         {form.notice}
         <Button type="submit" variant="danger" disabled={form.pending || !password}>
           Delete my account

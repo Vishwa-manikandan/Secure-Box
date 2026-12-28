@@ -51,6 +51,14 @@ const SEVERITY: Record<Severity, { label: string; tone: Tone }> = {
   info: { label: "Info", tone: "gray" },
 };
 
+export const SEVERITY_DOT: Record<Severity, string> = {
+  critical: "bg-red-600",
+  high: "bg-orange-600",
+  medium: "bg-amber-500",
+  low: "bg-blue-600",
+  info: "bg-[#85878e]",
+};
+
 export function SeverityPill({ severity }: { severity: Severity }) {
   return <Pill tone={SEVERITY[severity].tone}>{SEVERITY[severity].label}</Pill>;
 }

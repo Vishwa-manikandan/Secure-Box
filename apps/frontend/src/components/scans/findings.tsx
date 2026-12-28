@@ -1,8 +1,10 @@
 "use client";
 
+import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { ChevronDown, ShieldCheck } from "lucide-react";
 
+import { IgnoreFinding, PackageDetails } from "@/components/scans/finding-parts";
 import { ProposeFixButton } from "@/components/fixes/propose-fix-button";
 import { Empty, Notice, SeverityPill } from "@/components/ui/primitives";
 import { FINDINGS_PAGE, SEVERITIES, type FindingRow, type Page, type SeverityCounts } from "@/lib/api";
@@ -15,12 +17,15 @@ const TYPING_PAUSE_MS = 200;
 export function Findings({
   scanId,
   counts,
+  ignored,
   first,
   initialFilter,
   fixable,
 }: {
   scanId: string;
   counts: SeverityCounts;
+  /** How many findings of this scan a person has ignored. */
+  ignored: number;
   first: Page<FindingRow>;
   initialFilter: string;
   /** False when the stored code has changed since this scan. */
@@ -33,6 +38,8 @@ export function Findings({
   const [linked, setLinked] = useState<FindingRow | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [message, setMessage] = useState<string | null>(null);
+  const router = useRouter();
   const request = useRef(0);
   const timer = useRef(0);
 
@@ -87,7 +94,17 @@ export function Findings({
     window.clearTimeout(timer.current);
     setFilter(severity);
     setLinked(null);
+    setMessage(null);
     void load(severity, query, 0);
+  }
+
+  /** One choice can cover several findings, so load the list and the counts again. */
+  function changed(text: string) {
+    setMessage(text);
+    setOpen(null);
+    setLinked(null);
+    void load(filter, query, 0);
+    router.refresh();
   }
 
   function type(text: string) {
@@ -106,6 +123,7 @@ export function Findings({
       label: severity[0]!.toUpperCase() + severity.slice(1),
       count: count(severity),
     })),
+    { id: "ignored", label: "Ignored", count: ignored },
   ].filter((item) => item.id === "all" || item.id === filter || item.count > 0);
 
   // A finding opened from a link stays in its place, or comes first when it is further down.
@@ -116,7 +134,7 @@ export function Findings({
   return (
     <div>
       <div className="flex flex-wrap items-center gap-2">
-        <div className="flex flex-wrap gap-1.5" role="group" aria-label="Severity">
+        <div className="flex flex-wrap gap-1.5" role="group" aria-label="Show">
           {filters.map((item) => (
             <button
               key={item.id}
@@ -147,10 +165,21 @@ export function Findings({
           <Notice>{error}</Notice>
         </div>
       ) : null}
+      {message ? (
+        <div className="mt-3">
+          <Notice tone="green">{message}</Notice>
+        </div>
+      ) : null}
       {rows.length === 0 ? (
-        <Empty icon={ShieldCheck} title="No findings match">
-          Change the filter to see the rest.
-        </Empty>
+        filter === "all" && !query ? (
+          <Empty icon={ShieldCheck} title="No open findings">
+            Everything found here is ignored. Choose “Ignored” to see it.
+          </Empty>
+        ) : (
+          <Empty icon={ShieldCheck} title="No findings match">
+            Change the filter to see the rest.
+          </Empty>
+        )
       ) : (
         <ul
           aria-busy={loading}
@@ -186,6 +215,7 @@ export function Findings({
                     <pre className="overflow-x-auto rounded-xl bg-ink px-4 py-3 font-mono text-xs leading-5 text-white">
                       {finding.snippet}
                     </pre>
+                    <PackageDetails finding={finding} />
                     <div className="mt-3 flex flex-col items-start gap-3 sm:flex-row sm:justify-between">
                       <div className="min-w-0">
                         <p className="font-medium">What to do</p>
@@ -194,9 +224,12 @@ export function Findings({
                           {finding.rule_id} · {finding.cwe ?? "No CWE"} · {finding.confidence}% sure
                         </p>
                       </div>
-                      {fixable ? (
-                        <ProposeFixButton scanId={scanId} fingerprint={finding.fingerprint} />
-                      ) : null}
+                      <div className="flex shrink-0 items-start gap-2">
+                        <IgnoreFinding scanId={scanId} finding={finding} onChange={changed} />
+                        {fixable && !finding.dismissed ? (
+                          <ProposeFixButton scanId={scanId} fingerprint={finding.fingerprint} />
+                        ) : null}
+                      </div>
                     </div>
                   </div>
                 ) : null}

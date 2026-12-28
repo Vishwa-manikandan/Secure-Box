@@ -9,6 +9,7 @@ export interface User {
   email: string | null;
   display_name: string | null;
   created_at: string;
+  email_verified_at: string | null;
 }
 
 export interface AuthOptions {
@@ -18,6 +19,8 @@ export interface AuthOptions {
   private_repositories: boolean;
   local_scan_enabled: boolean;
   max_upload_bytes: number;
+  email_enabled: boolean;
+  package_check_enabled: boolean;
   accounts_in_google_sheet: boolean;
 }
 
@@ -40,6 +43,15 @@ export interface Finding {
   confidence: number;
   cwe: string | null;
   remediation: string;
+  /** Set for a package with known vulnerabilities. */
+  details: {
+    package: string;
+    ecosystem: string;
+    version: string;
+    fixed_version: string | null;
+    advisories: { id: string; name: string; summary: string; severity: Severity }[];
+  } | null;
+  dismissed: boolean;
 }
 
 /** A stored finding, as listed page by page. */
@@ -79,7 +91,9 @@ export interface ScanSummary {
   files_scanned: number;
   files_skipped: number;
   findings_count: number;
+  dismissed_count: number;
   severity_counts: SeverityCounts;
+  score: number | null;
 }
 
 export interface ScanReport extends ScanSummary {
@@ -231,6 +245,6 @@ export function formatBytes(bytes: number): string {
 /** Only allow redirects to paths of this app. */
 export function safeNext(value: string | null | undefined): string {
   if (!value || !value.startsWith("/") || /^\/[/\\]/.test(value)) return "/";
-  if (/^\/(login|register|session)\b/.test(value)) return "/";
+  if (/^\/(login|register|session|forgot|reset|verify)\b/.test(value)) return "/";
   return value;
 }

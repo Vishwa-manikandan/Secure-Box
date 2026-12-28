@@ -23,6 +23,7 @@ import {
   CardHeading,
   Empty,
   FixPill,
+  SEVERITY_DOT,
   SeverityPill,
   Unavailable,
 } from "@/components/ui/primitives";
@@ -41,7 +42,7 @@ function brief(overview: Overview): string {
     return `Checking ${latest.label ?? latest.target_name} now. ${plural(latest.files_scanned, "file")} read so far.`;
   }
   if (overview.score === null) {
-    return "Add your first project. Securebox reads the code, never runs it, and shows leaked secrets, risky code and outdated packages.";
+    return "Add your first project. Securebox reads the code, never runs it, and shows leaked secrets, risky code and packages with known holes.";
   }
   const urgent = [
     critical > 0 ? `${critical.toLocaleString("en")} critical` : null,
@@ -236,15 +237,15 @@ export default async function DashboardPage() {
                     key={`${item.scan_id}-${item.fingerprint}-${item.line}`}
                     className="flex items-center gap-3 py-3"
                   >
-                    <span
-                      aria-hidden
-                      className={cn(
-                        "grid h-6 w-6 shrink-0 place-items-center rounded-full border-2",
-                        verified ? "border-ink bg-ink text-white" : "border-[#cfd0d5]",
-                      )}
-                    >
-                      {verified ? <Check className="h-3.5 w-3.5" /> : null}
-                    </span>
+                    {verified ? (
+                      <span aria-hidden className="grid h-6 w-6 shrink-0 place-items-center rounded-full bg-ink text-white">
+                        <Check className="h-3.5 w-3.5" />
+                      </span>
+                    ) : (
+                      <span aria-hidden className="grid h-6 w-3 shrink-0 place-items-center sm:hidden">
+                        <span className={cn("h-2.5 w-2.5 rounded-full", SEVERITY_DOT[item.severity])} />
+                      </span>
+                    )}
                     <Link
                       href={`/scans/${item.scan_id}#f-${item.fingerprint}`}
                       className="group min-w-0 flex-1"
