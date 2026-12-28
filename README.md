@@ -2,16 +2,21 @@
 
 Securebox reads your code, shows what is unsafe, and helps you fix it. People sign up, add a
 GitHub repository or a ZIP file, and get a private report with leaked secrets, risky code,
-personal data and outdated packages. Securebox never runs the code that it reads.
+personal data and packages with known vulnerabilities. Securebox never runs the code that it reads.
 
 ## What it does
 
-- **Accounts.** Sign up, sign in, change the password, delete the account. Everyone sees only
-  their own projects, scans and fixes.
+- **Accounts.** Sign up, confirm the email address, reset a lost password, delete the account.
+  Everyone sees only their own projects, scans and fixes.
 - **Projects.** Import a public GitHub repository, connect a token for private ones, or upload a
   ZIP. Get the latest version and scan again with one button.
-- **Scans.** 43 checks run in the background with live progress. The report lists every file
+- **Scans.** 36 checks run in the background with live progress. The report lists every file
   that was not read, and why. Export as Markdown, JSON or SARIF.
+- **Packages.** The versions in your lockfiles and manifests are looked up in the
+  [OSV](https://osv.dev) database. The report names each known vulnerability and the version that
+  fixes it.
+- **False alarms.** Ignore a finding with a reason. It then stays out of counts, scores, reports and
+  later scans until you bring it back.
 - **Comparison.** Each scan shows what is new, fixed or back since the last one.
 - **Fixes.** For findings with a safe one-line change, Securebox suggests a patch. After you
   approve it, it changes a private copy, scans that copy again and gives you a patch file. Your
@@ -21,13 +26,19 @@ personal data and outdated packages. Securebox never runs the code that it reads
 
 ## Limits to know about
 
-- The checks match patterns. They can raise false alarms and they miss logic errors.
+- Apart from the package check, the checks match patterns. They can raise false alarms and they
+  miss logic errors.
 - "Verified" means that a new scan no longer finds the problem. Your own tests do not run.
-- The package check knows a small built-in list of advisories. It is not a full vulnerability
-  database.
-- There is no email. Addresses are not confirmed, and a lost password is reset by the operator
-  (see below).
+- The package check needs exact versions, so commit your lockfile. It covers npm, PyPI, Go,
+  crates.io, RubyGems, Packagist and Maven (`pom.xml`).
 - The API keeps its scan queue and its sign-in limits in memory, so run **one** API process.
+
+## What leaves the server
+
+To find packages with known vulnerabilities, Securebox sends their **names and versions** to
+[osv.dev](https://osv.dev), a public database run by Google. Code, file names and account data are
+never sent. If osv.dev cannot be reached, the scan still finishes and its report says that packages
+were not checked. Set `SECUREBOX_PACKAGE_CHECK_ENABLED=false` to turn this off.
 
 ## Run it on your computer
 
@@ -55,29 +66,56 @@ Or with Docker: `docker compose up --build`, then open the same address.
 
 ## Put it online
 
-1. Run PostgreSQL, and a web server that handles HTTPS in front of the web app. Do not expose
-   the API; only the web app needs to reach it.
-2. Set these values for the API:
-
-   | Setting | Value |
-   | --- | --- |
-   | `SECUREBOX_ENVIRONMENT` | `production` |
-   | `SECUREBOX_SECRET_KEY` | A random value of 32 characters or more |
-   | `SECUREBOX_DATABASE_URL` | `postgresql+psycopg://user:password@host/database` |
-   | `SECUREBOX_APP_ORIGIN`, `SECUREBOX_CORS_ORIGINS` | Your address, such as `https://scan.example.com` |
-   | `SECUREBOX_PROJECTS_ROOT`, `SECUREBOX_WORKSPACE_ROOT` | Folders on a private, backed-up disk |
-   | `SECUREBOX_GITHUB_CREDENTIALS_KEY` | A Fernet key, if people may connect private repositories |
-
-3. Set `SECUREBOX_API_URL` for the web app.
-4. Run `alembic upgrade head`, then start both. The API refuses to start with unsafe production
-   settings or an old database schema.
-
-To close sign-up after your team has joined, set `SECUREBOX_REGISTRATION_ENABLED=false`. To reset
-a lost password, run this on the server:
+You need a server with Docker (2 GB of memory is a good start) and a domain that points to it. Open
+ports 80 and 443.
 
 ```bash
-python -m app.manage reset-password person@example.com
+git clone https://github.com/Vishwa-manikandan/Secure-Box.git && cd Secure-Box
+sh infra/new-env.sh scan.example.com you@example.com
+docker compose -f docker-compose.prod.yml --env-file .env.production up -d --build
 ```
+
+The first command after the download writes `.env.production` with fresh random keys. The second one
+starts the web app, the API, PostgreSQL and [Caddy](https://caddyserver.com), which gets and renews
+the HTTPS certificate. Then open `https://scan.example.com` and create your account. Keep a copy of
+`.env.production` in a safe place: without its keys, stored GitHub tokens cannot be read.
+
+**Email.** Fill in the `SECUREBOX_SMTP_*` values and `SECUREBOX_MAIL_FROM` with the details of your
+mail provider, and run the last command again. People can then confirm their address and reset a lost
+password themselves. Send yourself a test:
+
+```bash
+alias sbx='docker compose -f docker-compose.prod.yml --env-file .env.production'
+sbx exec api python -m app.manage test-email you@example.com
+```
+
+Without email, you reset a password with `sbx exec api python -m app.manage reset-password
+person@example.com`.
+
+**Only for your team?** Set `SECUREBOX_REGISTRATION_ENABLED=false` after everyone has signed up.
+
+**Back up** the database and the stored code, best every night:
+
+```bash
+sbx exec -T db pg_dump -U securebox -Fc securebox > securebox.dump
+sbx exec -T api tar -C /data -czf - . > securebox-code.tgz
+```
+
+Restore them with:
+
+```bash
+sbx stop api
+sbx exec -T db pg_restore -U securebox -d securebox --clean --if-exists < securebox.dump
+sbx run --rm -T --no-deps api tar -C /data -xzf - < securebox-code.tgz
+sbx start api
+```
+
+**Update** with `git pull`, then the `up` command. The API changes the database by itself. Back up
+first.
+
+**Your own setup instead of this one:** run both images behind a web server that handles HTTPS, never
+expose the API, and set `SECUREBOX_ENVIRONMENT=production`. The API refuses to start with unsafe
+production settings. [`.env.example`](.env.example) explains every setting.
 
 ## See your users in a Google Sheet
 

@@ -34,13 +34,19 @@ vulnerability.
 - **Google Sheet.** Off unless the operator sets it up. It holds names, emails, dates and counts,
   never passwords, tokens, code or findings. Values are stored as plain text, so a name cannot run
   as a formula. The sign-up page tells people about it.
+- **Package check.** Sends package names and versions to osv.dev, and nothing else. The operator can
+  turn it off.
+- **Email links.** Single use, stored as a hash, valid for one hour (password) or three days
+  (address). The token is behind the "#" of the link, so servers never see it in an address. The
+  answer to "forgot password" is the same for unknown addresses. A new password ends every session.
 - **Start-up checks.** Production refuses SQLite, a missing secret key, plain HTTP, server-folder
   scans and test commands for uploaded code.
 
 ## Known limits
 
 - The stored project copy holds the original code, including any secrets in it. Protect that disk.
-- Email addresses are not confirmed, and there is no second factor.
+- There is no second factor. People can use the app before they confirm their email address, and
+  without a mail server addresses are not confirmed at all.
 - Sign-in limits are kept in memory. They reset at a restart and do not span several API processes.
 - Checks match patterns, so they can miss problems and raise false alarms.
 
@@ -48,7 +54,7 @@ vulnerability.
 
 - Follow "Put it online" in the [README](README.md).
 - Keep the API off the public internet, behind the web app.
-- Encrypt and back up the database and the project folder.
+- Encrypt and back up the database and the project folder. Keep a copy of `.env.production` apart from them.
 - If you use the Google Sheet, share it with as few people as possible, and keep the service
   account key out of the repository. Google's version history can keep the rows of deleted accounts.
 - Close sign-up if the service is only for your team.

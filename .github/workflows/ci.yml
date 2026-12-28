@@ -57,6 +57,23 @@ jobs:
       - name: Build
         run: bun run build
 
+  docker:
+    name: Docker (build and start)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Start the production setup on localhost
+        run: |
+          sh infra/new-env.sh localhost ci@example.com
+          docker compose -f docker-compose.prod.yml --env-file .env.production up -d --build --wait
+      - name: Open the sign-in page over HTTPS
+        run: |
+          curl -fsSk --retry 10 --retry-delay 2 --retry-all-errors https://localhost/login | grep -q "Welcome back"
+          curl -fsSk https://localhost/api/securebox/auth/options | grep -q '"registration_enabled":true'
+      - name: Logs
+        if: failure()
+        run: docker compose -f docker-compose.prod.yml --env-file .env.production logs
+
   e2e:
     name: End-to-end (Playwright)
     runs-on: ubuntu-latest

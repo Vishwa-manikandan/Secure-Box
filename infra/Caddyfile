@@ -1,0 +1,15 @@
+{
+	# Let's Encrypt writes to this address if a certificate cannot be renewed.
+	email {$ACME_EMAIL}
+}
+
+{$SITE_DOMAIN} {
+	encode
+	header Strict-Transport-Security "max-age=31536000"
+	header -Server
+	# A little more than the largest ZIP that the API accepts.
+	request_body {
+		max_size 60MB
+	}
+	reverse_proxy web:3000
+}

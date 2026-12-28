@@ -1,0 +1,102 @@
+# Securebox on one server, with HTTPS and PostgreSQL.
+#
+#   sh infra/new-env.sh scan.example.com you@example.com
+#   docker compose -f docker-compose.prod.yml --env-file .env.production up -d --build
+#
+# The domain must point to this server, and ports 80 and 443 must be open.
+name: securebox
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: 10m
+    max-file: "5"
+
+services:
+  # Gets and renews the HTTPS certificate by itself.
+  proxy:
+    image: caddy:2-alpine
+    environment:
+      SITE_DOMAIN: ${SITE_DOMAIN:?Run infra/new-env.sh first}
+      ACME_EMAIL: ${ACME_EMAIL:?}
+    volumes:
+      - ./infra/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    networks: [front]
+    depends_on:
+      web:
+        condition: service_healthy
+    logging: *logging
+    restart: unless-stopped
+
+  web:
+    build:
+      context: .
+      dockerfile: infra/docker/frontend.Dockerfile
+    environment:
+      SECUREBOX_API_URL: http://api:8000
+    networks: [front]
+    depends_on:
+      api:
+        condition: service_healthy
+    logging: *logging
+    restart: unless-stopped
+
+  # Runs database migrations at each start. Never start a second copy: the scan
+  # queue is in memory.
+  api:
+    build:
+      context: .
+      dockerfile: infra/docker/backend.Dockerfile
+    env_file: .env.production
+    environment:
+      SECUREBOX_ENVIRONMENT: production
+      SECUREBOX_DATABASE_URL: postgresql+psycopg://securebox:${POSTGRES_PASSWORD:?}@db/securebox
+      SECUREBOX_PROJECTS_ROOT: /data/projects
+      SECUREBOX_WORKSPACE_ROOT: /data/workspaces
+      SECUREBOX_APP_ORIGIN: https://${SITE_DOMAIN}
+      SECUREBOX_CORS_ORIGINS: https://${SITE_DOMAIN}
+    volumes:
+      - code:/data
+    networks: [front, back]
+    depends_on:
+      db:
+        condition: service_healthy
+    # Time to finish the scans that are running.
+    stop_grace_period: 30s
+    logging: *logging
+    restart: unless-stopped
+
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: securebox
+      POSTGRES_DB: securebox
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+    volumes:
+      - database:/var/lib/postgresql/data
+    networks: [back]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U securebox -d securebox -h 127.0.0.1"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    logging: *logging
+    restart: unless-stopped
+
+networks:
+  front:
+  # The database has no way out and nobody else can reach it.
+  back:
+    internal: true
+
+volumes:
+  database:
+  code:
+  caddy-data:
+  caddy-config:

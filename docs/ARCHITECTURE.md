@@ -5,13 +5,13 @@
 ```text
 apps/frontend (Next.js 16)
   src/proxy.ts                 sends visitors without a session to sign in
-  src/app/(auth)               sign in, sign up, session renewal
+  src/app/(auth)               sign in, sign up, password reset, email confirmation
   src/app/(app)                dashboard, projects, scans, fixes, rules, settings
   src/app/api/securebox/[...]  same-origin proxy to the API
 apps/backend (FastAPI)
   api/routes                   auth, github, projects, scans, reports, remediations, overview, rules
   services                     accounts, projects, storage, scans, comparison, fixes, reports,
-                               user sheet
+                               user sheet, email, ignored findings
   scanners                     file discovery, rules, secrets, personal data, packages
   remediation                  patch planner and private workspace
   db, migrations               SQLAlchemy models and Alembic
@@ -47,7 +47,9 @@ Otherwise anyone could import the operator's private code.
 2. A worker thread claims it, finds the files and matches the rules. Python comments and JavaScript
    line comments do not raise risky-code findings. They still raise secret findings.
 3. Snippets are redacted before anything is stored.
-4. Findings, counts and coverage are written in one transaction.
+4. Package versions from lockfiles and manifests are looked up in OSV in batches. A manifest is left
+   out when its lockfile was read. If OSV fails, the scan goes on and a note says so.
+5. Findings, counts and coverage are written in one transaction.
 
 A scan that was running when the API stopped is marked as failed at the next start.
 
@@ -63,6 +65,20 @@ leaves out nearby lines that hold secrets.
 After approval, the project is copied to a private workspace. The digest must match, the line is
 changed, and the copy is scanned again. The fix is `verified` when the finding is gone and nothing
 new appeared.
+
+A package fix raises the version in the manifest. Before it counts as verified, the new version is
+looked up as well, so a fix cannot replace one vulnerable version with another.
+
+## Ignored findings
+
+A person's choice is stored for the project, not for one scan. It is matched by rule, path and code,
+so it survives when lines move. For secrets it is matched by the value's fingerprint, and for packages
+by the advisories: a new secret or a new advisory is a new problem and shows up again.
+
+## Email
+
+Emails go out on a thread of their own. A request for a known address therefore takes as long as one
+for an unknown address, which would otherwise reveal who has an account.
 
 ## Many projects and findings
 
