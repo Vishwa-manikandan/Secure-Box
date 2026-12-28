@@ -23,8 +23,8 @@ class RemediationOut(BaseModel):
 
     id: str
     scan_id: str
-    title: str = ""
-    severity: str = "info"
+    title: str | None = None
+    severity: str | None = None
     project_name: str = ""
     finding_id: int | None
     fingerprint: str
@@ -49,8 +49,8 @@ class RemediationOut(BaseModel):
     def from_record(cls, record: Remediation) -> RemediationOut:
         rule = RULES_BY_ID.get(record.rule_id)
         out = cls.model_validate(record)
-        out.title = rule.title if rule else record.rule_id
-        out.severity = rule.severity.value if rule else "info"
+        out.title = record.title or (rule.title if rule else record.rule_id)
+        out.severity = record.severity or (rule.severity.value if rule else "info")
         out.project_name = record.scan.display_target
         return out
 

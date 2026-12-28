@@ -10,7 +10,7 @@ import re
 from dataclasses import dataclass
 
 from app.scanners.confidential import ALL_CONFIDENTIAL_RULES
-from app.scanners.dependencies import dependency_rules
+from app.scanners.dependencies import PACKAGE_RULE
 from app.scanners.types import Rule, Severity
 
 
@@ -456,7 +456,7 @@ ALL_RULES: tuple[Rule, ...] = (
     tuple(rule.rule for rule in SECRET_RULES)
     + tuple(rule.rule for rule in PATTERN_RULES)
     + ALL_CONFIDENTIAL_RULES
-    + dependency_rules()
+    + (PACKAGE_RULE,)
 )
 
 

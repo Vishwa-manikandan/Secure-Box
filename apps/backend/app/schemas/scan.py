@@ -5,7 +5,9 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import AliasChoices, BaseModel, ConfigDict, Field
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field, computed_field
+
+from app.services.scoring import security_score
 
 
 class ScanRequest(BaseModel):
@@ -36,6 +38,8 @@ class FindingOut(BaseModel):
     confidence: int = 80
     cwe: str | None = None
     remediation: str = ""
+    details: dict[str, Any] | None = None
+    dismissed: bool = False
 
 
 class SkipOut(BaseModel):
@@ -89,13 +93,21 @@ class ScanSummary(BaseModel):
     files_scanned: int
     files_skipped: int
     findings_count: int
+    dismissed_count: int = 0
     severity_counts: dict[str, int]
     error: str | None = None
     error_code: str | None = None
 
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def score(self) -> int | None:
+        """A stopped or failed scan read only a part of the code, so it has none."""
+        return security_score(self.severity_counts) if self.status == "completed" else None
+
 
 class ScanDetail(ScanSummary):
-    findings: list[FindingOut]
+    # Without the ignored ones, like every count.
+    findings: list[FindingOut] = Field(validation_alias=AliasChoices("open_findings", "findings"))
     coverage: CoverageOut
 
 
@@ -107,6 +119,10 @@ class ScanReport(ScanSummary):
 
 class FindingRow(FindingOut):
     id: int
+
+
+class DismissRequest(BaseModel):
+    reason: Literal["false_positive", "accepted", "test_code"]
 
 
 class FindingPage(BaseModel):

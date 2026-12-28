@@ -6,7 +6,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query, status
 
-from app.api.deps import SessionDep, SettingsDep, UserDep
+from app.api.deps import RunnerDep, SessionDep, SettingsDep, UserDep
 from app.schemas.remediation import (
     RemediationList,
     RemediationOut,
@@ -17,8 +17,12 @@ from app.services.remediations import RemediationService
 router = APIRouter(prefix="/remediations", tags=["remediations"])
 
 
-async def _service(session: SessionDep, settings: SettingsDep, user: UserDep) -> RemediationService:
-    return RemediationService(session, settings, owner_id=user.id)
+async def _service(
+    session: SessionDep, settings: SettingsDep, runner: RunnerDep, user: UserDep
+) -> RemediationService:
+    return RemediationService(
+        session, settings, owner_id=user.id, vulnerabilities=runner.vulnerabilities
+    )
 
 
 ServiceDep = Annotated[RemediationService, Depends(_service)]

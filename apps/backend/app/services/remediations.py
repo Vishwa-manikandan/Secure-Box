@@ -32,7 +32,13 @@ from app.remediation.workspace import (
     restore_changes,
 )
 from app.scanners.confidential import scan_file_sensitivity, scan_for_confidential
-from app.scanners.dependencies import scan_for_dependencies
+from app.scanners.dependencies import (
+    PACKAGE_RULE,
+    VulnerabilityDatabaseError,
+    VulnerabilityLookup,
+    find_vulnerable_packages,
+)
+from app.scanners.packages import is_lockfile, read_packages
 from app.scanners.patterns import scan_for_patterns
 from app.scanners.secrets import scan_for_secrets
 from app.services.project_storage import project_source
@@ -67,7 +73,15 @@ def _subprocess_env() -> dict[str, str]:
 
 
 class RemediationService:
-    def __init__(self, session: Session, settings: Settings, *, owner_id: int) -> None:
+    def __init__(
+        self,
+        session: Session,
+        settings: Settings,
+        *,
+        owner_id: int,
+        vulnerabilities: VulnerabilityLookup | None = None,
+    ) -> None:
+        self.vulnerabilities = vulnerabilities
         self.session = session
         self.settings = settings
         self.owner_id = owner_id
@@ -114,9 +128,12 @@ class RemediationService:
         file_path = target if target.is_file() else target / finding.path
         if not file_path.is_file():
             raise RemediationError("The affected file is no longer available.")
-        if file_path.stat().st_size > self.settings.max_file_bytes:
+        if is_lockfile(finding.path) and finding.category == "dependency":
+            text = ""  # Never patched by hand, and possibly very large.
+        elif file_path.stat().st_size > self.settings.max_file_bytes:
             raise RemediationError("The affected file is larger than the scan limit.")
-        text = read_source(file_path)
+        else:
+            text = read_source(file_path)
 
         ai_text = AIExplainer(self.settings).explain(finding)
         proposal = build_proposal(finding, text, ai_text)
@@ -127,6 +144,8 @@ class RemediationService:
             fingerprint=finding.fingerprint,
             rule_id=finding.rule_id,
             path=finding.path,
+            title=finding.title,
+            severity=finding.severity,
             status="proposed",
             explanation=proposal.explanation,
             impact=proposal.impact,
@@ -251,7 +270,11 @@ class RemediationService:
             restore_changes(repo, changes)
             record.status = "rolled_back"
             record.rolled_back_at = utcnow()
-            record.error = "Verification failed; the original files were restored."
+            record.error = str(
+                verification.get("note")
+                if not verification["remainingFindings"] and "rescannedFiles" not in verification
+                else "Verification failed; the original files were restored."
+            )
             logger.warning(
                 "remediation.rolled_back",
                 extra={"context": {"remediation_id": record.id}},
@@ -271,13 +294,22 @@ class RemediationService:
                 continue
             text = path.read_text(encoding="utf-8", errors="replace")
             rescanned.append(change.path)
+            if record.rule_id == PACKAGE_RULE.id:
+                try:
+                    remaining.extend(self._vulnerable_at(change, text))
+                except VulnerabilityDatabaseError:
+                    note = "The vulnerability database could not be reached. Try again later."
+                    return {"passed": False, "remainingFindings": [], "note": note}
+                continue
             findings = scan_file_sensitivity(change.path)
             findings.extend(scan_for_secrets(change.path, text))
             findings.extend(scan_for_patterns(change.path, text))
             findings.extend(scan_for_confidential(change.path, text))
-            findings.extend(scan_for_dependencies(change.path, text))
+            # The patch replaces one line. The same problem on other lines is a finding of its own.
             remaining.extend(
-                f"{change.path}:{item.line}" for item in findings if item.rule_id == record.rule_id
+                f"{change.path}:{item.line}"
+                for item in findings
+                if item.rule_id == record.rule_id and item.line == change.line
             )
 
         result: dict[str, object] = {
@@ -335,6 +367,19 @@ class RemediationService:
         if completed.returncode != 0:
             result["passed"] = False
         return result
+
+    def _vulnerable_at(self, change: FileChange, text: str) -> list[str]:
+        if self.vulnerabilities is None:
+            raise VulnerabilityDatabaseError("turned off")
+        content = read_packages(change.path, text)
+        listed = content.packages if content else ()
+        packages = [item for item in listed if item.line == change.line]
+        if not packages:
+            return [f"{change.path}:{change.line}"]
+        return [
+            f"{item.path}:{item.line}"
+            for item in find_vulnerable_packages(packages, self.vulnerabilities)
+        ]
 
     # -- rollback -------------------------------------------------------
 

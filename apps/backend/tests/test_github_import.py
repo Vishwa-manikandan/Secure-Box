@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import io
 import tarfile
 from collections.abc import Callable
@@ -74,6 +75,11 @@ def _fake_transport(state: dict[str, object]) -> httpx.MockTransport:
                 content=state["tarball"],
                 headers={"content-type": "application/x-gzip"},
             )
+        if path.startswith("/repos/owner/repo/git/trees/") and "tree" in state:
+            return httpx.Response(200, json=state["tree"])
+        if path.startswith("/repos/owner/repo/git/blobs/") and "blob" in state:
+            content = base64.encodebytes(state["blob"]).decode()
+            return httpx.Response(200, json={"content": content, "encoding": "base64"})
         if path == "/repos/owner/missing":
             return httpx.Response(404, json={"message": "Not Found"})
         return httpx.Response(404, json={"message": "Not Found"})
@@ -180,6 +186,48 @@ def test_sync_replaces_the_managed_copy(github_settings: Settings) -> None:
         assert not (stored / "old.py").exists()
         assert (stored / "new.py").read_text(encoding="utf-8") == "value = 2\n"
         assert project.last_sync_error is None
+    database.dispose()
+
+
+def test_files_that_github_leaves_out_are_fetched_and_the_rest_is_named(
+    github_settings: Settings,
+) -> None:
+    def blob(path: str, mode: str = "100644", sha: str = "e" * 40) -> dict[str, object]:
+        return {"path": path, "type": "blob", "mode": mode, "sha": sha, "size": 20}
+
+    state = {
+        "branch": "main",
+        "sha": "a" * 40,
+        "tarball": _tarball({"app.py": b"value = 1\n"}),
+        "blob": b"KEY = 'hidden'\n",
+        "tree": {
+            "truncated": False,
+            "tree": [
+                blob("app.py"),
+                blob("tests/secret.py"),
+                blob("../outside.py"),
+                blob("link", mode="120000"),
+                blob("broken.py", sha="not a hash"),
+                {"path": "lib", "type": "commit", "mode": "160000", "sha": "f" * 40},
+            ],
+        },
+    }
+    client = GitHubClient(github_settings, transport=_fake_transport(state))
+    database = Database(github_settings.database_url)
+    database.create_all()
+    with database.session() as session:
+        service = GitHubImportService(
+            session, github_settings, owner_id=_owner(session), client=client
+        )
+        project, snapshot, _ = service.import_repository("owner/repo", scan=False)
+        stored = Path(project.repository_path)
+        assert (stored / "tests" / "secret.py").read_bytes() == b"KEY = 'hidden'\n"
+        assert not (stored / "link").exists()
+        assert not (stored.parent / "outside.py").exists()
+        assert snapshot.files == 2
+        assert project.import_note is not None
+        assert "1 files out" in project.import_note
+        assert "submodules" in project.import_note
     database.dispose()
 
 

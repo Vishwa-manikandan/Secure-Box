@@ -8,6 +8,7 @@ a scan never depends on a developer machine.
 
 from __future__ import annotations
 
+import base64
 import re
 import shutil
 import tarfile
@@ -36,6 +37,8 @@ from app.services.scans import ScanService
 
 _NAME = re.compile(r"^[A-Za-z0-9_.-]+$")
 _TOP_LEVEL_STRIP = 1
+# Each costs one request, and people without a token get 60 an hour.
+MAX_EXTRA_FILES = 30
 
 
 @dataclass(slots=True)
@@ -47,6 +50,7 @@ class RepositorySnapshot:
     commit_sha: str
     files: int
     bytes: int
+    note: str | None = None
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -215,6 +219,14 @@ class GitHubClient:
                 max_bytes=max_bytes,
                 max_files=max_files,
             )
+            added, added_bytes, note = self._add_left_out(
+                owner,
+                repo,
+                commit_sha,
+                destination,
+                room_files=max_files - files,
+                room_bytes=max_bytes - extracted_bytes,
+            )
         except BaseException:
             shutil.rmtree(destination, ignore_errors=True)
             archive_path.unlink(missing_ok=True)
@@ -228,9 +240,73 @@ class GitHubClient:
             full_name=f"{owner}/{repo}",
             ref=ref,
             commit_sha=commit_sha,
-            files=files,
-            bytes=extracted_bytes,
+            files=files + added,
+            bytes=extracted_bytes + added_bytes,
+            note=note,
         )
+
+    def _add_left_out(
+        self,
+        owner: str,
+        repo: str,
+        commit_sha: str,
+        destination: Path,
+        *,
+        room_files: int,
+        room_bytes: int,
+    ) -> tuple[int, int, str | None]:
+        """Fetch files that ``export-ignore`` keeps out of GitHub's archives.
+
+        A secret in such a file is just as public, so the scan must read it.
+        """
+        try:
+            tree = self._get_json(f"/repos/{owner}/{repo}/git/trees/{commit_sha}?recursive=1")
+        except (GitHubImportError, GitHubRepositoryNotFoundError):
+            return 0, 0, "Could not confirm that GitHub's download holds every file."
+        root = destination.resolve()
+        entries = [item for item in tree.get("tree") or [] if isinstance(item, dict)]
+        submodules = sum(item.get("type") == "commit" for item in entries)
+        missing = []
+        for item in entries:
+            # Mode 120000 is a link. Links are never extracted.
+            if item.get("type") != "blob" or item.get("mode") == "120000":
+                continue
+            parts = str(item.get("path") or "").split("/")
+            target = destination.joinpath(*parts)
+            if any(part in {"", ".", ".."} for part in parts) or "\\" in str(item["path"]):
+                continue
+            if not target.resolve().is_relative_to(root) or target.exists():
+                continue
+            missing.append((target, str(item.get("sha")), int(item.get("size") or 0)))
+        added = added_bytes = 0
+        for target, sha, size in missing[:MAX_EXTRA_FILES]:
+            if added >= room_files or added_bytes + size > room_bytes:
+                break
+            if not re.fullmatch(r"[0-9a-f]{40,64}", sha):
+                continue
+            try:
+                blob = self._get_json(f"/repos/{owner}/{repo}/git/blobs/{sha}")
+                data = base64.b64decode(str(blob.get("content") or ""))
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(data)
+            except (GitHubImportError, GitHubRepositoryNotFoundError, ValueError, OSError):
+                break
+            added += 1
+            added_bytes += len(data)
+        notes = []
+        if tree.get("truncated"):
+            notes.append("The repository is too large to confirm that every file was downloaded.")
+        if len(missing) > added:
+            notes.append(
+                f"GitHub left {len(missing) - added} files out of the download, so they were "
+                "not checked."
+            )
+        if submodules:
+            notes.append(
+                f"{submodules} linked repositories (submodules) are not part of this scan. "
+                "Add them as projects of their own."
+            )
+        return added, added_bytes, " ".join(notes) or None
 
 
 def _extract_archive(
@@ -327,7 +403,7 @@ class GitHubImportService:
         commit_sha = client.resolve_commit(owner, repo, branch)
 
         ensure_target_idle(self.session, destination)
-        prepared, extracted_files, extracted_bytes = self._prepare_workspace(
+        prepared, extracted_files, extracted_bytes, note = self._prepare_workspace(
             client, owner, repo, branch, commit_sha
         )
         replace_directory(prepared, destination)
@@ -355,6 +431,7 @@ class GitHubImportService:
         project.last_commit_sha = commit_sha
         project.last_synced_at = now
         project.last_sync_error = None
+        project.import_note = note
         self.session.commit()
         self.session.refresh(project)
 
@@ -393,7 +470,7 @@ class GitHubImportService:
             commit_sha = client.resolve_commit(owner, repo, branch)
             destination = self._repository_path(owner, repo)
             ensure_target_idle(self.session, destination, project_id=project.id)
-            prepared, extracted_files, extracted_bytes = self._prepare_workspace(
+            prepared, extracted_files, extracted_bytes, note = self._prepare_workspace(
                 client, owner, repo, branch, commit_sha
             )
             replace_directory(prepared, destination)
@@ -407,6 +484,7 @@ class GitHubImportService:
         project.last_commit_sha = commit_sha
         project.last_synced_at = utcnow()
         project.last_sync_error = None
+        project.import_note = note
         self.session.commit()
         self.session.refresh(project)
 
@@ -426,7 +504,7 @@ class GitHubImportService:
 
     def _prepare_workspace(
         self, client: GitHubClient, owner: str, repo: str, branch: str, commit_sha: str
-    ) -> tuple[Path, int, int]:
+    ) -> tuple[Path, int, int, str | None]:
         root = self.settings.resolved_projects_root
         root.mkdir(parents=True, exist_ok=True)
         prepared = Path(tempfile.mkdtemp(prefix="securebox-import-", dir=root))
@@ -436,7 +514,7 @@ class GitHubImportService:
         except BaseException:
             shutil.rmtree(prepared, ignore_errors=True)
             raise
-        return prepared, snapshot.files, snapshot.bytes
+        return prepared, snapshot.files, snapshot.bytes, snapshot.note
 
     def _repository_path(self, owner: str, repo: str) -> Path:
         root = user_root(self.settings, self.owner_id)

@@ -28,6 +28,7 @@ def test_cli_fails_on_findings_at_threshold(vulnerable_repo: Path, tmp_path: Pat
     output = tmp_path / "report.sarif"
     code = securebox_ci.main(
         [
+            "--no-package-check",
             "--path",
             str(vulnerable_repo),
             "--format",
@@ -51,6 +52,7 @@ def test_cli_can_pass_when_policy_is_off(vulnerable_repo: Path, tmp_path: Path) 
     output = tmp_path / "report.json"
     code = securebox_ci.main(
         [
+            "--no-package-check",
             "--path",
             str(vulnerable_repo),
             "--format",
@@ -69,6 +71,7 @@ def test_cli_baseline_ignores_known_findings(vulnerable_repo: Path, tmp_path: Pa
     baseline = tmp_path / "base.json"
     securebox_ci.main(
         [
+            "--no-package-check",
             "--path",
             str(vulnerable_repo),
             "--format",
@@ -81,6 +84,7 @@ def test_cli_baseline_ignores_known_findings(vulnerable_repo: Path, tmp_path: Pa
     )
     code = securebox_ci.main(
         [
+            "--no-package-check",
             "--path",
             str(vulnerable_repo),
             "--format",
@@ -100,6 +104,7 @@ def test_cli_baseline_ignores_known_findings(vulnerable_repo: Path, tmp_path: Pa
     )
     code = securebox_ci.main(
         [
+            "--no-package-check",
             "--path",
             str(vulnerable_repo),
             "--format",
@@ -121,6 +126,7 @@ def test_cli_writes_a_summary_and_rejects_a_bad_baseline(
     summary = tmp_path / "summary.md"
     securebox_ci.main(
         [
+            "--no-package-check",
             "--path",
             str(vulnerable_repo),
             "--format",
@@ -145,12 +151,20 @@ def test_cli_writes_a_summary_and_rejects_a_bad_baseline(
 
 
 def test_cli_missing_target_returns_error_code(tmp_path: Path) -> None:
-    assert securebox_ci.main(["--path", str(tmp_path / "missing")]) == 2
+    assert securebox_ci.main(["--no-package-check", "--path", str(tmp_path / "missing")]) == 2
 
 
 def test_allowed_paths_are_left_out_and_counted(vulnerable_repo: Path, tmp_path: Path) -> None:
     output, summary = tmp_path / "report.sarif", tmp_path / "summary.md"
-    arguments = ["--path", str(vulnerable_repo), "--output", str(output), "--summary", str(summary)]
+    arguments = [
+        "--no-package-check",
+        "--path",
+        str(vulnerable_repo),
+        "--output",
+        str(output),
+        "--summary",
+        str(summary),
+    ]
     assert securebox_ci.main([*arguments, "--allow", "tests/*"]) == 1
     assert securebox_ci.main([*arguments, "--allow", "app.py"]) == 0
     assert json.loads(output.read_text(encoding="utf-8"))["runs"][0]["results"] == []

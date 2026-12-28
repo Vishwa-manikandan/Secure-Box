@@ -90,6 +90,7 @@ class Finding:
     end_column: int | None = None
     cwe: str | None = None
     remediation: str = ""
+    details: dict[str, Any] | None = None
 
     def sort_key(self) -> tuple[int, str, int, str]:
         return (SEVERITY_ORDER[self.severity], self.path, self.line, self.rule_id)

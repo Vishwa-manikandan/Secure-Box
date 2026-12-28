@@ -1,6 +1,7 @@
 """Operator commands. Run them on the server:
 
 python -m app.manage reset-password EMAIL
+python -m app.manage test-email EMAIL
 python -m app.manage sync-sheet
 """
 
@@ -8,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import getpass
+import smtplib
 import sys
 from collections.abc import Sequence
 
@@ -18,6 +20,7 @@ from app.core.errors import AppError
 from app.db.models import User
 from app.db.session import Database
 from app.services.accounts import AccountService, normalize_email
+from app.services.mailer import open_mailer
 from app.services.user_sheet import SheetError, open_sheet, user_rows
 
 
@@ -58,7 +61,22 @@ def main(argv: Sequence[str] | None = None) -> int:
     reset = commands.add_parser("reset-password", help="set a new password for an account")
     reset.add_argument("email")
     commands.add_parser("sync-sheet", help="write the list of accounts to the Google Sheet now")
+    check = commands.add_parser("test-email", help="send a test email now")
+    check.add_argument("email")
     args = parser.parse_args(argv)
+
+    if args.command == "test-email":
+        mailer = open_mailer(Settings())
+        if mailer is None:
+            print("No mail server is set. Add SECUREBOX_SMTP_HOST.", file=sys.stderr)
+            return 1
+        try:
+            mailer.deliver(args.email, "Securebox test", "Email from Securebox works.\n")
+        except (OSError, smtplib.SMTPException) as error:
+            print(f"The mail server refused: {error}", file=sys.stderr)
+            return 1
+        print("Sent.")
+        return 0
 
     if args.command == "sync-sheet":
         try:

@@ -107,6 +107,18 @@ class Settings(BaseSettings):
     max_workspace_bytes: int = Field(default=104_857_600, ge=1024)
     max_workspace_files: int = Field(default=10_000, ge=1)
 
+    # Looks up package names and versions in the public OSV database.
+    package_check_enabled: bool = True
+    osv_api_base: str = "https://api.osv.dev"
+
+    # Email for confirming addresses and resetting passwords. Off without a host.
+    smtp_host: str | None = None
+    smtp_port: int = Field(default=587, ge=1, le=65_535)
+    smtp_security: Literal["starttls", "tls", "none"] = "starttls"
+    smtp_username: str | None = None
+    smtp_password: SecretStr | None = None
+    mail_from: str | None = None
+
     # Optional list of accounts in a Google Sheet. The key is the JSON of a
     # Google service account, or the path of the file that holds it.
     google_sheet_id: str | None = None
@@ -150,6 +162,21 @@ class Settings(BaseSettings):
     def _empty_account_is_unset(cls, value: SecretStr | None) -> SecretStr | None:
         return value if value is not None and value.get_secret_value().strip() else None
 
+    @field_validator(
+        "smtp_host",
+        "smtp_username",
+        "smtp_password",
+        "mail_from",
+        "secret_key",
+        "github_credentials_key",
+        "github_token",
+        mode="before",
+    )
+    @classmethod
+    def _empty_is_unset(cls, value: Any) -> Any:
+        """Compose passes a variable that was not filled in as an empty string."""
+        return None if isinstance(value, str) and not value.strip() else value
+
     @field_validator("app_origin")
     @classmethod
     def _validate_app_origin(cls, value: str) -> str:
@@ -185,6 +212,12 @@ class Settings(BaseSettings):
             raise ValueError("ai_api_key and ai_model must be set when ai_enabled is true")
         if (self.google_sheet_id is None) != (self.google_service_account is None):
             raise ValueError("set both google_sheet_id and google_service_account, or neither")
+        if self.smtp_host and not self.mail_from:
+            raise ValueError("mail_from must be set when smtp_host is set")
+        if bool(self.smtp_username) != (self.smtp_password is not None):
+            raise ValueError("set both smtp_username and smtp_password, or neither")
+        if self.smtp_username and self.smtp_security == "none" and self.is_production:
+            raise ValueError("smtp_security must be starttls or tls when a password is used")
         if self.github_credentials_key is not None:
             try:
                 Fernet(self.github_credentials_key.get_secret_value().encode("utf-8"))
@@ -225,6 +258,8 @@ class Settings(BaseSettings):
                 raise ValueError("csrf_token_ttl_seconds must not exceed 604800 in production")
             if self.password_min_length < 12:
                 raise ValueError("password_min_length must be at least 12 in production")
+            if urlparse(self.osv_api_base).scheme != "https":
+                raise ValueError("osv_api_base must use HTTPS in production")
             if self.ai_enabled and urlparse(self.ai_base_url).scheme != "https":
                 raise ValueError("ai_base_url must use HTTPS in production")
         else:
@@ -246,6 +281,10 @@ class Settings(BaseSettings):
     @property
     def resolved_workspace_root(self) -> Path:
         return self.workspace_root.expanduser().resolve(strict=False)
+
+    @property
+    def email_enabled(self) -> bool:
+        return self.smtp_host is not None
 
     @property
     def is_production(self) -> bool:

@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Annotated, cast
 
 from fastapi import APIRouter, Cookie, Depends, Request, Response, status
+from sqlalchemy import select
 
 from app.api.deps import (
     PrincipalDep,
@@ -23,21 +24,28 @@ from app.core.auth import (
 from app.core.config import Settings
 from app.core.errors import (
     AuthenticationRequiredError,
+    EmailDisabledError,
     InvalidCredentialsError,
     RegistrationDisabledError,
+    TooManyAttemptsError,
 )
 from app.core.security import COOKIE_REFRESH, apply_auth_cookies, clear_auth_cookies
 from app.db.models import User
 from app.schemas.account import (
     AccountDeletion,
     AuthOptions,
+    ForgotPassword,
+    LinkToken,
     LoginRequest,
     PasswordChange,
+    PasswordReset,
     ProfileUpdate,
     RegisterRequest,
     UserOut,
 )
+from app.services.account_links import AccountLinks
 from app.services.accounts import AccountService, LoginThrottle
+from app.services.mailer import Mailer
 from app.services.projects import ProjectService
 
 router = APIRouter(prefix="/auth", tags=["auth"])
@@ -48,6 +56,22 @@ async def _throttle(request: Request) -> LoginThrottle:
 
 
 ThrottleDep = Annotated[LoginThrottle, Depends(_throttle)]
+
+
+async def _optional_mailer(request: Request) -> Mailer | None:
+    return cast("Mailer | None", request.app.state.mailer)
+
+
+OptionalMailerDep = Annotated[Mailer | None, Depends(_optional_mailer)]
+
+
+async def _mailer(mailer: OptionalMailerDep) -> Mailer:
+    if mailer is None:
+        raise EmailDisabledError("This server does not send email. Ask the person who runs it.")
+    return mailer
+
+
+MailerDep = Annotated[Mailer, Depends(_mailer)]
 
 
 def _set_cookies(response: Response, settings: Settings, issued: IssuedSession) -> None:
@@ -69,6 +93,8 @@ def options(settings: SettingsDep) -> AuthOptions:
         private_repositories=settings.github_credentials_key is not None,
         local_scan_enabled=settings.local_scan_enabled,
         max_upload_bytes=settings.max_upload_bytes,
+        email_enabled=settings.email_enabled,
+        package_check_enabled=settings.package_check_enabled,
         accounts_in_google_sheet=settings.google_sheet_id is not None,
     )
 
@@ -80,7 +106,11 @@ def options(settings: SettingsDep) -> AuthOptions:
     dependencies=[Depends(require_same_origin)],
 )
 def register(
-    payload: RegisterRequest, response: Response, session: SessionDep, settings: SettingsDep
+    payload: RegisterRequest,
+    response: Response,
+    session: SessionDep,
+    settings: SettingsDep,
+    mailer: OptionalMailerDep,
 ) -> User:
     if not settings.registration_enabled:
         raise RegistrationDisabledError("New accounts are closed on this server.")
@@ -89,8 +119,61 @@ def register(
     )
     issued = create_auth_session(session, user.id, settings)
     session.commit()
+    if mailer is not None:
+        AccountLinks(session, settings).send(user, "verify", mailer)
     _set_cookies(response, settings, issued)
     return user
+
+
+@router.post("/email/send", status_code=status.HTTP_202_ACCEPTED)
+def send_confirmation(
+    user: UserDep, session: SessionDep, settings: SettingsDep, mailer: MailerDep
+) -> dict[str, bool]:
+    if user.email_verified_at is None and not AccountLinks(session, settings).send(
+        user, "verify", mailer
+    ):
+        raise TooManyAttemptsError("Several emails are on their way already. Try again in an hour.")
+    return {"accepted": True}
+
+
+@router.post("/email/verify", dependencies=[Depends(require_same_origin)])
+def verify_email(payload: LinkToken, session: SessionDep, settings: SettingsDep) -> dict[str, bool]:
+    AccountLinks(session, settings).verify(payload.token)
+    return {"verified": True}
+
+
+@router.post(
+    "/password/forgot",
+    status_code=status.HTTP_202_ACCEPTED,
+    dependencies=[Depends(require_same_origin)],
+)
+def forgot_password(
+    payload: ForgotPassword, session: SessionDep, settings: SettingsDep, mailer: MailerDep
+) -> dict[str, bool]:
+    """The answer is the same whether or not the address has an account."""
+    user = session.scalar(select(User).where(User.email == payload.email))
+    if user is not None and user.is_active:
+        AccountLinks(session, settings).send(user, "reset", mailer)
+    return {"accepted": True}
+
+
+@router.post(
+    "/password/reset",
+    status_code=status.HTTP_204_NO_CONTENT,
+    dependencies=[Depends(require_same_origin)],
+)
+def reset_password(
+    payload: PasswordReset,
+    session: SessionDep,
+    settings: SettingsDep,
+    throttle: ThrottleDep,
+) -> Response:
+    user = AccountLinks(session, settings).reset(payload.token, payload.password)
+    if user.email:
+        throttle.reset(user.email)
+    response = Response(status_code=status.HTTP_204_NO_CONTENT)
+    clear_auth_cookies(response, settings)
+    return response
 
 
 @router.post("/login", response_model=UserOut, dependencies=[Depends(require_same_origin)])

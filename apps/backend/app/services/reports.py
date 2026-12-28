@@ -14,6 +14,7 @@ from urllib.parse import quote
 
 from app.core.logging import redact_text
 from app.db.models import Finding, Scan
+from app.scanners.dependencies import PACKAGE_RULE
 
 SARIF_VERSION = "2.1.0"
 SARIF_SCHEMA = "https://json.schemastore.org/sarif-2.1.0.json"
@@ -80,11 +81,12 @@ def _finding_payload(finding: Finding) -> dict[str, Any]:
         "fingerprint": _clean(finding.fingerprint),
         "evidence": {"snippet": _clean(finding.snippet)},
         "remediation": _clean(finding.remediation),
+        "details": _clean(finding.details),
     }
 
 
 def _scan_metadata(scan: Scan) -> dict[str, Any]:
-    findings = list(scan.findings or [])
+    findings = scan.open_findings
     coverage = dict(scan.coverage or {})
     # Avoid leaking internal filesystem paths beyond what the record contains;
     # sanitize all string fields.
@@ -104,6 +106,7 @@ def _scan_metadata(scan: Scan) -> dict[str, Any]:
         "files_scanned": scan.files_scanned,
         "files_skipped": scan.files_skipped,
         "findings_count": len(findings),
+        "ignored_count": scan.dismissed_count or 0,
         "severity_counts": _clean(scan.severity_counts) or _severity_breakdown(findings),
         "coverage": _clean(coverage),
         "error": _clean(scan.error),
@@ -111,7 +114,7 @@ def _scan_metadata(scan: Scan) -> dict[str, Any]:
         "scanner_engines": [
             {
                 "name": "Securebox",
-                "components": ["secret-scanner", "pattern-scanner"],
+                "components": ["secret-scanner", "pattern-scanner", "package-scanner"],
             }
         ],
     }
@@ -119,7 +122,7 @@ def _scan_metadata(scan: Scan) -> dict[str, Any]:
 
 def generate_json_report(scan: Scan, comparison: dict[str, Any] | None = None) -> dict[str, Any]:
     findings = sorted(
-        scan.findings or [],
+        scan.open_findings,
         key=lambda f: (
             SEVERITY_ORDER.index(f.severity) if f.severity in SEVERITY_ORDER else 99,
             f.path or "",
@@ -161,6 +164,8 @@ def generate_markdown_report(scan: Scan, comparison: dict[str, Any] | None = Non
         lines.append(f"- **Project ID:** {scan_meta['project_id']}")
     lines.append(f"- **Status:** {status}")
     lines.append(f"- **Total findings:** {total}")
+    if scan_meta["ignored_count"]:
+        lines.append(f"- **Ignored by the team:** {scan_meta['ignored_count']}")
     complete = "yes" if data["summary"]["is_complete"] else "no"
     lines.append(f"- **Completed successfully:** {complete}")
     if scan_meta.get("error"):
@@ -245,6 +250,15 @@ def generate_markdown_report(scan: Scan, comparison: dict[str, Any] | None = Non
                 lines.append(str(ev))
                 lines.append("```")
                 lines.append("")
+            advisories = (f.get("details") or {}).get("advisories") or []
+            if advisories:
+                lines.append("**Published Vulnerabilities**")
+                lines.append("")
+                for item in advisories:
+                    link = f"https://osv.dev/vulnerability/{item['id']}"
+                    summary = item.get("summary") or "No summary"
+                    lines.append(f"- [{item['name']}]({link}) ({item['severity']}): {summary}")
+                lines.append("")
             if f.get("remediation"):
                 lines.append("**Recommended Remediation**")
                 lines.append("")
@@ -300,15 +314,19 @@ def _markdown_comparison(comparison: dict[str, Any]) -> list[str]:
 
 
 def generate_sarif_report(scan: Scan, comparison: dict[str, Any] | None = None) -> dict[str, Any]:
-    findings = list(scan.findings or [])
+    findings = scan.open_findings
     rules: dict[str, dict[str, Any]] = {}
     results: list[dict[str, Any]] = []
 
     for finding in findings:
         rule_id = _clean(finding.rule_id) or "unknown"
         if rule_id not in rules:
-            title = _clean(finding.title) or rule_id
-            remediation = _clean(finding.remediation) or title
+            # Titles of package findings name one package; the rule covers them all.
+            package = finding.rule_id == PACKAGE_RULE.id
+            title = PACKAGE_RULE.title if package else _clean(finding.title) or rule_id
+            remediation = (
+                PACKAGE_RULE.remediation if package else _clean(finding.remediation) or title
+            )
             rules[rule_id] = {
                 "id": rule_id,
                 "name": title,

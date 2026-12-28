@@ -213,7 +213,7 @@ def test_rollback_restores_original_file_content(
     assert "shell=False" not in restored
 
 
-def test_failed_rescan_restores_files_and_marks_rolled_back(
+def test_fix_is_verified_when_another_line_has_the_same_problem(
     make_settings: Callable[..., Settings], tmp_path: Path
 ) -> None:
     repo = _two_line_repo(tmp_path)
@@ -225,13 +225,11 @@ def test_failed_rescan_restores_files_and_marks_rolled_back(
         client.post(f"/api/v1/remediations/{body['id']}/approve")
         result = client.post(f"/api/v1/remediations/{body['id']}/apply").json()
 
-    assert result["status"] == "rolled_back"
-    assert result["error"]
-    assert result["verification"]["passed"] is False
-    assert result["verification"]["remainingFindings"]
+    assert result["status"] == "verified"
+    assert result["verification"]["remainingFindings"] == []
     workspace = settings.resolved_workspace_root / result["id"] / "repo"
     text = (workspace / "app.py").read_text(encoding="utf-8")
-    assert text.count("shell=True") == 2
+    assert text.count("shell=True") == 1
 
 
 def test_configured_test_command_runs_in_workspace(

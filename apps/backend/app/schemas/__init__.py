@@ -17,6 +17,7 @@ from app.schemas.remediation import (
 from app.schemas.scan import (
     ComparisonCounts,
     CoverageOut,
+    DismissRequest,
     ErrorResponse,
     FindingOut,
     FindingPage,
@@ -34,6 +35,7 @@ from app.schemas.scan import (
 __all__ = [
     "ComparisonCounts",
     "CoverageOut",
+    "DismissRequest",
     "ErrorResponse",
     "FindingOut",
     "FindingPage",

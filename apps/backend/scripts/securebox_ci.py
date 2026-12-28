@@ -26,6 +26,7 @@ if str(BACKEND_ROOT) not in sys.path:
 from app.db.models import Finding as FindingModel  # noqa: E402
 from app.db.models import Scan as ScanModel  # noqa: E402
 from app.scanners import execute_scan  # noqa: E402
+from app.scanners.dependencies import OsvClient  # noqa: E402
 from app.scanners.types import ScanOptions, Severity  # noqa: E402
 from app.services.reports import (  # noqa: E402
     generate_json_report,
@@ -46,9 +47,20 @@ THRESHOLDS = ("none", "info", "low", "medium", "high", "critical")
 FORMATS = ("json", "markdown", "sarif")
 
 
-def build_scan(target: Path, options: ScanOptions, label: str | None) -> tuple[ScanModel, Any]:
+def build_scan(
+    target: Path,
+    options: ScanOptions,
+    label: str | None,
+    *,
+    check_packages: bool = True,
+) -> tuple[ScanModel, Any]:
     started = datetime.now(UTC)
-    outcome = execute_scan(target, options)
+    lookup = OsvClient("https://api.osv.dev") if check_packages else None
+    try:
+        outcome = execute_scan(target, options, vulnerabilities=lookup)
+    finally:
+        if lookup is not None:
+            lookup.close()
     completed = datetime.now(UTC)
     coverage = outcome.coverage
     scan = ScanModel(
@@ -84,6 +96,7 @@ def build_scan(target: Path, options: ScanOptions, label: str | None) -> tuple[S
             end_column=finding.end_column,
             cwe=finding.cwe,
             remediation=finding.remediation,
+            details=finding.details,
         )
         for finding in outcome.findings
     ]
@@ -226,6 +239,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         metavar="GLOB",
         help="Leave findings in these paths out of the report and count them. Repeatable.",
     )
+    parser.add_argument(
+        "--no-package-check",
+        action="store_true",
+        help="Do not look up package names and versions in the public OSV database.",
+    )
     parser.add_argument("--summary", default=None, help="Append a Markdown summary to this file.")
     parser.add_argument("--label", default="CI scan")
     parser.add_argument(
@@ -249,7 +267,9 @@ def main(argv: list[str] | None = None) -> int:
 
     options = ScanOptions(max_files=args.max_files, max_file_bytes=args.max_file_bytes)
     try:
-        scan, _outcome = build_scan(target, options, args.label)
+        scan, _outcome = build_scan(
+            target, options, args.label, check_packages=not args.no_package_check
+        )
     except Exception as exc:  # The CLI reports the failure and exits.
         print(f"error: scan failed: {exc}", file=sys.stderr)
         return 2

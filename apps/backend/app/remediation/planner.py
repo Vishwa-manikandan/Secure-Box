@@ -16,12 +16,11 @@ from dataclasses import dataclass
 
 from app.db.models import Finding
 from app.scanners.confidential import scan_for_confidential
-from app.scanners.dependencies import ADVISORIES, normalize_package
+from app.scanners.packages import is_lockfile
 from app.scanners.rules import ALL_RULES
 from app.scanners.secrets import scan_for_secrets
 
 RULES_BY_ID = {rule.id: rule for rule in ALL_RULES}
-ADVISORY_BY_RULE = {advisory.rule.id: advisory for advisory in ADVISORIES}
 
 LineFixer = Callable[[str], str | None]
 
@@ -98,8 +97,8 @@ IMPACT_BY_CATEGORY = {
         "the exposed records as leaked."
     ),
     "dependency": (
-        "The declared version falls inside a known advisory range. Installing it "
-        "reintroduces the published weakness."
+        "Attackers know these problems too, and tools look for them automatically. How much "
+        "it matters depends on how your code uses the package."
     ),
     "insecure_code": (
         "The pattern can become exploitable when its input is attacker controlled. "
@@ -177,35 +176,37 @@ def _line_change(finding: Finding, text: str) -> FileChange | None:
     return _replace_line(finding, text, fixed + current[len(body) :])
 
 
-def _dependency_change(finding: Finding, text: str) -> FileChange | None:
-    advisory = ADVISORY_BY_RULE.get(finding.rule_id)
-    if advisory is None:
-        return None
+def _package_change(finding: Finding, text: str) -> FileChange | None:
+    """Raise the version in a manifest. A lockfile holds checksums, so tools must write it."""
+    details = finding.details or {}
+    fixed = str(details.get("fixed_version") or "")
     lines = text.splitlines(keepends=True)
-    if not 1 <= finding.line <= len(lines):
+    if not re.fullmatch(r"v?\d[\w.+-]*", fixed) or not 1 <= finding.line <= len(lines):
         return None
     line = lines[finding.line - 1]
-    package = re.escape(normalize_package(advisory.package))
-    lowered = finding.path.lower()
-    if lowered.endswith("package.json"):
-        pattern = re.compile(rf'("{package}"\s*:\s*")[^"]+(")')
-        replacement = rf"\g<1>^{advisory.fixed_version}\g<2>"
-    elif lowered.endswith(".toml"):
-        pattern = re.compile(rf'(?i)(\b{package}\b["\']?\s*=\s*["\']?)[~^<>=! ]*[\w.!+-]+')
-        replacement = rf"\g<1>{advisory.fixed_version}"
+    old = re.escape(str(details.get("version")))
+    # Python treats "-", "_" and "." in names as the same.
+    package = re.escape(str(details.get("package"))).replace(r"\-", "[-_.]+")
+    name = finding.path.rpartition("/")[2].lower()
+    if name == "package.json":
+        pattern = rf'("{package}"\s*:\s*"[~^>=\s]*v?){old}(")'
+    elif name == "pyproject.toml" or name.startswith("requirements"):
+        pattern = rf"(?i)((?<![\w.-]){package}(?![\w.-])[^,;#]*?){old}(?![\w.])()"
     else:
-        pattern = re.compile(rf"(?i)(\b{package}\b\s*(?:\[[^\]]*\])?\s*==\s*)[\w.!+-]+")
-        replacement = rf"\g<1>{advisory.fixed_version}"
-    updated_line = pattern.sub(replacement, line)
-    if updated_line == line:
         return None
-    return _replace_line(finding, text, updated_line)
+    updated = re.sub(pattern, lambda match: f"{match[1]}{fixed}{match[2]}", line, count=1)
+    return None if updated == line else _replace_line(finding, text, updated)
 
 
 def _explain(finding: Finding) -> tuple[str, str]:
     rule = RULES_BY_ID.get(finding.rule_id)
-    title = rule.title if rule else finding.title
+    package = finding.category == "dependency"
+    title = finding.title if package or not rule else rule.title
     description = rule.description if rule else ""
+    if package:
+        advisories = (finding.details or {}).get("advisories") or []
+        names = ", ".join(str(item["name"]) for item in advisories[:5])
+        description = f"Published as {names}{' and others' if len(advisories) > 5 else ''}."
     explanation = (
         f"{title}. {description} Detected at {finding.path}:{finding.line}:"
         f"{finding.column} with {finding.confidence}% confidence."
@@ -221,13 +222,15 @@ def build_proposal(
 ) -> Proposal:
     rule = RULES_BY_ID.get(finding.rule_id)
     change: FileChange | None = None
-    if finding.rule_id.startswith("DEP-"):
-        change = _dependency_change(finding, text)
+    if finding.category == "dependency":
+        change = _package_change(finding, text)
     elif finding.category not in {"secret", "confidential_data"}:
         change = _line_change(finding, text)
 
     manual_steps: list[str] = []
-    if rule and rule.remediation:
+    if finding.category == "dependency":
+        manual_steps.append(finding.remediation)
+    elif rule and rule.remediation:
         manual_steps.append(rule.remediation)
     if change is not None and finding.rule_id in PATCH_CAUTIONS:
         manual_steps.append(PATCH_CAUTIONS[finding.rule_id])
@@ -241,8 +244,17 @@ def build_proposal(
             "Remove the value, purge it from history and keep personal or payment "
             "data outside the repository."
         )
-    if finding.category == "dependency" and change is not None:
-        manual_steps.append("Run the package manager again to refresh the lockfile.")
+    if finding.category == "dependency":
+        if is_lockfile(finding.path):
+            manual_steps.append(
+                "Use your package manager, so that it also updates the lockfile. If your project "
+                "does not list this package itself, update the package that brings it in."
+            )
+        elif change is not None:
+            manual_steps.append(
+                "Install the new version and run your tests. A new major version can change how "
+                "the package works."
+            )
 
     explanation, impact = _explain(finding)
     if ai_text is not None:

@@ -35,6 +35,18 @@ class LoginRequest(_EmailModel):
     password: str = Field(min_length=1, max_length=4096)
 
 
+class ForgotPassword(_EmailModel):
+    pass
+
+
+class LinkToken(BaseModel):
+    token: str = Field(min_length=20, max_length=128)
+
+
+class PasswordReset(LinkToken):
+    password: str = Field(min_length=1, max_length=4096)
+
+
 class ProfileUpdate(BaseModel):
     display_name: str = Field(min_length=1, max_length=120)
 
@@ -55,6 +67,7 @@ class UserOut(BaseModel):
     email: str | None
     display_name: str | None
     created_at: datetime
+    email_verified_at: datetime | None = None
 
 
 class AuthOptions(BaseModel):
@@ -66,6 +79,8 @@ class AuthOptions(BaseModel):
     private_repositories: bool
     local_scan_enabled: bool
     max_upload_bytes: int
+    email_enabled: bool = False
+    package_check_enabled: bool = True
     # True when names, emails and activity counts are copied to a Google Sheet.
     accounts_in_google_sheet: bool = False
 

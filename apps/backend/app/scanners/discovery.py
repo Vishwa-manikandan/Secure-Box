@@ -9,6 +9,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
+from app.scanners.packages import is_lockfile
 from app.scanners.types import Coverage, FileEntry
 
 IGNORED_DIRECTORIES = frozenset(
@@ -46,6 +47,8 @@ IGNORED_DIRECTORIES = frozenset(
 )
 
 BINARY_SNIFF_BYTES = 8192
+# Lockfiles of large projects are bigger than any source file.
+MAX_LOCKFILE_BYTES = 25 * 1024 * 1024
 
 LANGUAGE_BY_SUFFIX: dict[str, str] = {
     ".py": "python",
@@ -110,8 +113,6 @@ LANGUAGE_BY_NAME: dict[str, str] = {
     "package.json": "json",
     "package-lock.json": "json",
 }
-
-MANIFEST_NAMES = frozenset({"requirements.txt", "pyproject.toml", "package.json"})
 
 
 def detect_language(relative_path: str) -> str:
@@ -197,7 +198,8 @@ def discover_files(
             except OSError:
                 coverage.record_skip(relative, "unreadable")
                 continue
-            if size > max_file_bytes:
+            limit = MAX_LOCKFILE_BYTES if is_lockfile(name) else max_file_bytes
+            if size > max(limit, max_file_bytes):
                 coverage.record_skip(relative, "too_large", size)
                 continue
             if is_binary(path):

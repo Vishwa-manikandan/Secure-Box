@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
 from uuid import uuid4
 
@@ -12,6 +12,8 @@ from app.core.config import Settings
 from app.db.models import Scan
 from app.db.session import Database
 from app.main import create_app
+from app.scanners.dependencies import Vulnerability, VulnerabilityDatabaseError
+from app.scanners.packages import PackageRef
 
 ORIGIN = "http://localhost:3000"
 PASSWORD = "correct horse battery"
@@ -27,6 +29,42 @@ def sign_up(client: TestClient, email: str = "owner@example.com", name: str = "O
     assert response.status_code == 201, response.text
     client.headers["X-CSRF-Token"] = client.cookies["sb_csrf"]
     return int(response.json()["id"])
+
+
+class FakeVulnerabilities:
+    """Stands in for the OSV database: ``{(name, version): [Vulnerability]}``."""
+
+    def __init__(self, known: dict[tuple[str, str], list[Vulnerability]]) -> None:
+        self.known = known
+        self.down = False
+
+    def lookup(
+        self, packages: Iterable[PackageRef]
+    ) -> dict[tuple[str, str, str], list[Vulnerability]]:
+        if self.down:
+            raise VulnerabilityDatabaseError("down")
+        return {
+            package.key: self.known[package.name, package.version]
+            for package in packages
+            if (package.name, package.version) in self.known
+        }
+
+
+class Outbox:
+    """Keeps emails instead of sending them."""
+
+    def __init__(self) -> None:
+        self.messages: list[tuple[str, str, str]] = []
+
+    def send(self, to: str, subject: str, body: str) -> None:
+        self.messages.append((to, subject, body))
+
+    def close(self) -> None:
+        pass
+
+    def token(self) -> str:
+        """The token of the newest link."""
+        return self.messages[-1][2].split("#", 1)[1].split()[0]
 
 
 class SignedInClient(TestClient):
@@ -61,6 +99,8 @@ def make_settings(tmp_path: Path) -> Callable[..., Settings]:
             "projects_root": tmp_path / ".securebox" / "projects",
             "workspace_root": tmp_path / ".securebox" / "workspaces",
             "cors_origins": ["http://localhost:3000"],
+            # Tests never use the network. Those about packages inject a lookup.
+            "package_check_enabled": False,
             "_env_file": None,
         }
         values.update(overrides)

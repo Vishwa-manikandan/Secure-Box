@@ -23,7 +23,9 @@ from app.db.models import ActiveScan, Scan, utcnow
 from app.db.models import Finding as FindingModel
 from app.db.session import Database
 from app.scanners import execute_scan
+from app.scanners.dependencies import VulnerabilityLookup
 from app.scanners.types import Finding, ScanOutcome
+from app.services.dismissals import apply_dismissals
 from app.services.scans import (
     TERMINAL_STATUSES,
     build_scan_options,
@@ -60,6 +62,8 @@ def _finding_rows(findings: list[Finding]) -> list[FindingModel]:
             end_column=finding.end_column,
             cwe=finding.cwe,
             remediation=finding.remediation,
+            details=finding.details,
+            dismissed=False,
         )
         for finding in findings
     ]
@@ -72,7 +76,9 @@ class ScanRunner:
         settings: Settings,
         *,
         max_workers: int | None = None,
+        vulnerabilities: VulnerabilityLookup | None = None,
     ) -> None:
+        self.vulnerabilities = vulnerabilities
         self.database = database
         self.settings = settings
         self._executor = ThreadPoolExecutor(
@@ -157,6 +163,7 @@ class ScanRunner:
             outcome = execute_scan(
                 root,
                 build_scan_options(self.settings),
+                vulnerabilities=self.vulnerabilities,
                 should_cancel=event.is_set,
                 on_progress=lambda processed, total: self._record_progress(
                     scan_id, processed, total
@@ -223,14 +230,19 @@ class ScanRunner:
             scan.completed_at = utcnow()
             if cancelled:
                 scan.cancelled_at = utcnow()
+            if scan.project is not None and scan.project.import_note:
+                coverage.note(scan.project.import_note)
             scan.duration_ms = _elapsed_ms(scan.created_at)
             scan.files_discovered = coverage.files_discovered
             scan.files_scanned = coverage.files_scanned
             scan.files_skipped = coverage.files_skipped
             scan.coverage = coverage.as_dict()
             scan.findings = _finding_rows(outcome.findings)
-            scan.findings_count = len(scan.findings)
-            scan.severity_counts = severity_counts(scan.findings)
+            apply_dismissals(session, scan.project_id, scan.findings)
+            visible = scan.open_findings
+            scan.findings_count = len(visible)
+            scan.dismissed_count = len(scan.findings) - len(visible)
+            scan.severity_counts = severity_counts(visible)
             scan.error = None
             scan.error_code = None
             session.execute(delete(ActiveScan).where(ActiveScan.scan_id == scan_id))

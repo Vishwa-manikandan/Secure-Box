@@ -229,12 +229,13 @@ class ScanService:
     ) -> tuple[list[FindingModel], int]:
         """One page of a scan's findings, most severe first."""
         filters = [FindingModel.scan_id == self.get(scan_id).id]
-        if severity == "urgent":
-            filters.append(FindingModel.severity.in_(("critical", "high")))
-        elif severity != "all":
-            filters.append(FindingModel.severity == severity)
         if fingerprint is not None:
             filters.append(FindingModel.fingerprint == fingerprint)
+        filters.append(FindingModel.dismissed.is_(severity == "ignored"))
+        if severity == "urgent":
+            filters.append(FindingModel.severity.in_(("critical", "high")))
+        elif severity not in {"all", "ignored"}:
+            filters.append(FindingModel.severity == severity)
         columns = (FindingModel.title, FindingModel.path, FindingModel.rule_id, FindingModel.cwe)
         for word in query.split()[:10]:
             filters.append(or_(*(column.icontains(word, autoescape=True) for column in columns)))

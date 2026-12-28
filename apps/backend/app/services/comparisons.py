@@ -154,8 +154,8 @@ class ComparisonService:
             )
 
     def _build_payload(self, base: Scan, head: Scan) -> dict[str, Any]:
-        base_findings = list(base.findings or [])
-        head_findings = list(head.findings or [])
+        base_findings = base.open_findings
+        head_findings = head.open_findings
 
         head_by_fingerprint: dict[str, list[int]] = defaultdict(list)
         for index, finding in enumerate(head_findings):

@@ -122,6 +122,23 @@ class RemediationFindingNotFoundError(AppError):
     code = "finding_not_found"
 
 
+class FindingNotDismissibleError(AppError):
+    status_code = 409
+    code = "finding_not_dismissible"
+
+
+class LinkInvalidError(AppError):
+    """A link from an email is wrong, used or too old."""
+
+    status_code = 400
+    code = "link_invalid"
+
+
+class EmailDisabledError(AppError):
+    status_code = 503
+    code = "email_disabled"
+
+
 class DuplicateRemediationError(AppError):
     """A remediation was already proposed for this finding."""
 

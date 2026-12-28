@@ -1,265 +1,329 @@
-"""Offline dependency checks against a bundled advisory catalog.
+"""Find packages with published vulnerabilities, using the public OSV database.
 
-The catalog is deliberately small and curated. Manifests are read as text; no
-package manager runs and no network call is made. Each advisory lists the
-first fixed version, so a finding means the declared version is in range.
+Only package names and versions leave the server, never code or file names. If
+the database cannot be reached the scan says that packages were not checked;
+it never reports them as safe.
 """
 
 from __future__ import annotations
 
-import json
+import logging
 import re
+import threading
+import time
+from collections import OrderedDict
+from collections.abc import Iterable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
-from pathlib import Path
+from typing import Any, Protocol
 
-from app.scanners.types import Finding, Rule, Severity, build_finding
+import httpx
 
-CATEGORY = "dependency"
-PYTHON = "python"
-NPM = "npm"
+from app.scanners.packages import NPM, PACKAGE_FILES, PYPI, PackageRef, normalize_python
+from app.scanners.types import SEVERITY_ORDER, Finding, Rule, Severity, build_finding
 
-MANIFEST_GLOBS = ("requirements*.txt", "pyproject.toml", "package.json")
+logger = logging.getLogger(__name__)
+
+BATCH = 500
+MAX_DETAILS = 1_500
+MAX_CACHED = 20_000
+DETAIL_THREADS = 12
+BUDGET_SECONDS = 45.0
+_ID = re.compile(r"^[A-Za-z0-9._:-]{3,80}$")
+
+PACKAGE_RULE = Rule(
+    id="DEP-KNOWN-VULN",
+    title="Package with known vulnerabilities",
+    severity=Severity.HIGH,
+    category="dependency",
+    description=(
+        "The installed version of a package has published security problems. Checked against "
+        "the OSV database for npm, PyPI, crates.io, Go, RubyGems, Packagist and Maven."
+    ),
+    remediation="Upgrade the package to a version without known problems.",
+    cwe="CWE-1395",
+    file_globs=PACKAGE_FILES,
+    confidence=95,
+)
+
+_SEVERITY = {
+    "CRITICAL": Severity.CRITICAL,
+    "HIGH": Severity.HIGH,
+    "MODERATE": Severity.MEDIUM,
+    "MEDIUM": Severity.MEDIUM,
+    "LOW": Severity.LOW,
+}
+
+
+class VulnerabilityDatabaseError(Exception):
+    """The vulnerability database gave no usable answer."""
 
 
 @dataclass(frozen=True, slots=True)
-class Advisory:
-    rule: Rule
-    package: str
-    ecosystem: str
-    fixed_version: str
+class Vulnerability:
+    id: str
+    aliases: frozenset[str]
+    summary: str
+    severity: Severity | None
+    fixed: str | None
 
 
-def _advisory(
-    rule_id: str,
-    package: str,
-    ecosystem: str,
-    fixed_version: str,
-    severity: Severity,
-    cve: str,
-    summary: str,
-) -> Advisory:
-    return Advisory(
-        rule=Rule(
-            id=rule_id,
-            title=f"Vulnerable dependency: {package} < {fixed_version}",
-            severity=severity,
-            category=CATEGORY,
-            description=f"{summary} Tracked as {cve}.",
-            remediation=(
-                f"Upgrade {package} to {fixed_version} or later and regenerate the lockfile."
-            ),
-            cwe="CWE-1104",
-            file_globs=MANIFEST_GLOBS,
-            confidence=90,
-        ),
-        package=package,
-        ecosystem=ecosystem,
-        fixed_version=fixed_version,
+class VulnerabilityLookup(Protocol):
+    def lookup(
+        self, packages: Iterable[PackageRef]
+    ) -> dict[tuple[str, str, str], list[Vulnerability]]: ...
+
+
+def version_key(raw: str) -> tuple[tuple[int, ...], bool]:
+    """Order releases by number. A pre-release comes before its release."""
+    text = raw.lstrip("vV=").split("+", 1)[0]
+    match = re.match(r"\d+(?:\.\d+)*", text)
+    if match is None:
+        return (), False
+    numbers = [int(part) for part in match.group().split(".")]
+    while numbers and numbers[-1] == 0:
+        numbers.pop()
+    rest = text[match.end() :].lower()
+    final = not rest or re.match(r"^[.-]?(?:post|r|final|ga|sp)", rest) is not None
+    return tuple(numbers), final
+
+
+def _fixed_version(record: dict[str, Any], package: PackageRef) -> str | None:
+    """The first release after ``package.version`` that repairs this problem."""
+    version = version_key(package.version)
+    candidates = []
+    for affected in record.get("affected") or []:
+        named = affected.get("package") or {}
+        name = str(named.get("name") or "")
+        if package.ecosystem == PYPI:
+            name = normalize_python(name)
+        if name != package.name or named.get("ecosystem") != package.ecosystem:
+            continue
+        for span in affected.get("ranges") or []:
+            if span.get("type") == "GIT":
+                continue
+            candidates += [
+                str(event["fixed"])
+                for event in span.get("events") or []
+                if "fixed" in event and version_key(str(event["fixed"])) > version
+            ]
+    return min(candidates, key=version_key, default=None)
+
+
+def _vulnerability(record: dict[str, Any], package: PackageRef) -> Vulnerability | None:
+    if record.get("withdrawn"):
+        return None
+    name = str(record.get("id") or "")
+    label = str((record.get("database_specific") or {}).get("severity") or "").upper()
+    text = str(record.get("summary") or record.get("details") or "").strip().split("\n", 1)[0]
+    return Vulnerability(
+        id=name,
+        aliases=frozenset(str(item) for item in record.get("aliases") or []),
+        summary=text[:200],
+        # A "MAL" record means that the package itself is malware.
+        severity=Severity.CRITICAL if name.startswith("MAL-") else _SEVERITY.get(label),
+        fixed=_fixed_version(record, package),
     )
 
 
-ADVISORIES: tuple[Advisory, ...] = (
-    _advisory(
-        "DEP-PYYAML-5-4",
-        "pyyaml",
-        PYTHON,
-        "5.4",
-        Severity.HIGH,
-        "CVE-2020-14343",
-        "Unsafe YAML loading can execute arbitrary code.",
-    ),
-    _advisory(
-        "DEP-REQUESTS-2-31-0",
-        "requests",
-        PYTHON,
-        "2.31.0",
-        Severity.MEDIUM,
-        "CVE-2023-32681",
-        "Proxy-Authorization headers can leak to the destination host.",
-    ),
-    _advisory(
-        "DEP-JINJA2-3-1-3",
-        "jinja2",
-        PYTHON,
-        "3.1.3",
-        Severity.MEDIUM,
-        "CVE-2024-22195",
-        "Template rendering can inject HTML attributes.",
-    ),
-    _advisory(
-        "DEP-DJANGO-4-2-14",
-        "django",
-        PYTHON,
-        "4.2.14",
-        Severity.MEDIUM,
-        "CVE-2024-38875",
-        "Crafted input can exhaust CPU while rendering text.",
-    ),
-    _advisory(
-        "DEP-MINIMIST-1-2-6",
-        "minimist",
-        NPM,
-        "1.2.6",
-        Severity.CRITICAL,
-        "CVE-2021-44906",
-        "Prototype pollution can alter object behaviour.",
-    ),
-    _advisory(
-        "DEP-LODASH-4-17-21",
-        "lodash",
-        NPM,
-        "4.17.21",
-        Severity.HIGH,
-        "CVE-2021-23337",
-        "Template input can reach a command execution sink.",
-    ),
-    _advisory(
-        "DEP-AXIOS-1-6-0",
-        "axios",
-        NPM,
-        "1.6.0",
-        Severity.MEDIUM,
-        "CVE-2023-45857",
-        "A CSRF token can be sent to an unrelated origin.",
-    ),
-    _advisory(
-        "DEP-EXPRESS-4-19-2",
-        "express",
-        NPM,
-        "4.19.2",
-        Severity.MEDIUM,
-        "CVE-2024-29041",
-        "URL parsing can redirect to an untrusted host.",
-    ),
-)
-
-ADVISORY_BY_PACKAGE: dict[tuple[str, str], Advisory] = {
-    (advisory.ecosystem, advisory.package): advisory for advisory in ADVISORIES
-}
-
-REQUIREMENTS_ENTRY = re.compile(
-    r"^\s*([A-Za-z0-9][A-Za-z0-9._-]*)\s*(?:\[[^\]]*\])?\s*==\s*([A-Za-z0-9.!+_-]+)"
-)
-PYPROJECT_ENTRY = re.compile(
-    r"""^\s*["']?([A-Za-z0-9][A-Za-z0-9._-]*)["']?\s*(?:==|=)\s*"""
-    r"""["']?[~^<>=! ]*(\d[^\s"',#]*)"""
-)
-NPM_ENTRY = re.compile(r'^\s*"([@A-Za-z0-9._/-]+)"\s*:\s*"([^"]+)"')
-
-
-def normalize_package(name: str) -> str:
-    return name.strip().lower().replace("_", "-")
-
-
-def version_tuple(raw: str) -> tuple[int, ...] | None:
-    match = re.search(r"(\d+(?:\.\d+)*)", raw)
-    if not match:
-        return None
-    return tuple(int(part) for part in match.group(1).split("."))
-
-
-def is_below(version: str, fixed_version: str) -> bool:
-    left = version_tuple(version)
-    right = version_tuple(fixed_version)
-    if left is None or right is None:
-        return False
-    width = max(len(left), len(right))
-    return left + (0,) * (width - len(left)) < right + (0,) * (width - len(right))
-
-
-def _ecosystem_for(relative_path: str) -> str | None:
-    name = Path(relative_path).name.lower()
-    if name.startswith("requirements") and name.endswith(".txt"):
-        return PYTHON
-    if name == "pyproject.toml":
-        return PYTHON
-    if name == "package.json":
-        return NPM
-    return None
-
-
-def _declared_version(raw: str) -> tuple[str, bool]:
-    """Return (version, exact) for a manifest version expression."""
-    value = raw.strip()
-    exact = re.match(r"^\d", value) is not None
-    return value, exact
-
-
-def _manifest_entries(
-    ecosystem: str, relative_path: str, text: str
-) -> list[tuple[int, str, str, bool]]:
-    entries: list[tuple[int, str, str, bool]] = []
-    suffix = Path(relative_path).suffix.lower()
-    for number, line in enumerate(text.splitlines(), start=1):
-        stripped = line.strip()
-        if not stripped or stripped.startswith("#"):
-            continue
-        if ecosystem == PYTHON and suffix == ".toml":
-            match = PYPROJECT_ENTRY.match(line)
-        elif ecosystem == PYTHON:
-            match = REQUIREMENTS_ENTRY.match(line)
-        elif suffix == ".json":
-            match = NPM_ENTRY.match(line)
+def _merge_aliases(items: list[Vulnerability]) -> list[Vulnerability]:
+    """One problem is often published under several names. Keep the best record of each."""
+    # GitHub's records carry a severity, so they come first.
+    ordered = sorted(items, key=lambda item: (item.severity is None, item.id))
+    kept: list[Vulnerability] = []
+    seen: list[set[str]] = []
+    for item in ordered:
+        names = {item.id, *item.aliases}
+        known = next((group for group in seen if group & names), None)
+        if known is None:
+            kept.append(item)
+            seen.append(names)
         else:
-            match = None
-        if not match:
-            continue
-        package = normalize_package(match.group(1))
-        version, exact = _declared_version(match.group(2))
-        entries.append((number, package, version, exact))
-    return entries
+            known |= names
+    return kept
 
 
-def scan_for_dependencies(relative_path: str, text: str) -> list[Finding]:
-    ecosystem = _ecosystem_for(relative_path)
-    if ecosystem is None:
-        return []
+class OsvClient:
+    """Lookup with a cache that is shared by all scans of this process."""
 
-    findings: list[Finding] = []
-    seen: set[tuple[str, int]] = set()
-
-    entries = _manifest_entries(ecosystem, relative_path, text)
-    if ecosystem == NPM:
-        # Only dependency maps can hold installable versions for advisories.
-        try:
-            document = json.loads(text)
-        except ValueError:
-            document = None
-        if isinstance(document, dict):
-            declared: set[tuple[str, str]] = set()
-            for section in ("dependencies", "devDependencies", "optionalDependencies"):
-                block = document.get(section)
-                if isinstance(block, dict):
-                    for package, version in block.items():
-                        if isinstance(version, str):
-                            declared.add((normalize_package(package), version))
-            entries = [entry for entry in entries if (entry[1], entry[2]) in declared]
-        else:
-            entries = []
-
-    for number, package, version, exact in entries:
-        advisory = ADVISORY_BY_PACKAGE.get((ecosystem, package))
-        if advisory is None or not is_below(version, advisory.fixed_version):
-            continue
-        key = (advisory.rule.id, number)
-        if key in seen:
-            continue
-        seen.add(key)
-        line = text.splitlines()[number - 1]
-        findings.append(
-            build_finding(
-                advisory.rule,
-                relative_path,
-                number,
-                1,
-                line.strip()[:240],
-                confidence=advisory.rule.confidence if exact else 75,
-                end_line=number,
-            )
+    def __init__(
+        self,
+        base_url: str,
+        *,
+        timeout: float = 15.0,
+        transport: httpx.BaseTransport | None = None,
+    ) -> None:
+        self._client = httpx.Client(
+            base_url=base_url.rstrip("/"),
+            timeout=timeout,
+            headers={"User-Agent": "Securebox"},
+            transport=transport or httpx.HTTPTransport(retries=2),
         )
+        self._cache: OrderedDict[tuple[str, str], dict[str, Any]] = OrderedDict()
+        self._lock = threading.Lock()
 
+    def close(self) -> None:
+        self._client.close()
+
+    def _request(self, method: str, path: str, **options: Any) -> dict[str, Any]:
+        try:
+            response = self._client.request(method, path, **options)
+            response.raise_for_status()
+            body = response.json()
+        except (httpx.HTTPError, ValueError) as exc:
+            raise VulnerabilityDatabaseError(type(exc).__name__) from exc
+        if not isinstance(body, dict):
+            raise VulnerabilityDatabaseError("unexpected answer")
+        return body
+
+    def _record(self, vulnerability: tuple[str, str], deadline: float) -> dict[str, Any]:
+        with self._lock:
+            if vulnerability in self._cache:
+                self._cache.move_to_end(vulnerability)
+                return self._cache[vulnerability]
+        if time.monotonic() > deadline:
+            raise VulnerabilityDatabaseError("too slow")
+        record = self._request("GET", f"/v1/vulns/{vulnerability[0]}")
+        # The long texts are not used, so they are not kept.
+        slim = {
+            key: record.get(key)
+            for key in ("id", "aliases", "summary", "withdrawn", "database_specific")
+        }
+        slim["details"] = str(record.get("details") or "")[:300]
+        slim["affected"] = [
+            {"package": item.get("package"), "ranges": item.get("ranges")}
+            for item in record.get("affected") or []
+        ]
+        with self._lock:
+            self._cache[vulnerability] = slim
+            while len(self._cache) > MAX_CACHED:
+                self._cache.popitem(last=False)
+        return slim
+
+    def lookup(
+        self, packages: Iterable[PackageRef]
+    ) -> dict[tuple[str, str, str], list[Vulnerability]]:
+        deadline = time.monotonic() + BUDGET_SECONDS
+        unique = {package.key: package for package in packages}
+        found: dict[tuple[str, str, str], list[tuple[str, str]]] = {}
+        keys = list(unique)
+        for start in range(0, len(keys), BATCH):
+            if time.monotonic() > deadline:
+                raise VulnerabilityDatabaseError("too slow")
+            chunk = keys[start : start + BATCH]
+            queries = [
+                {"package": {"ecosystem": ecosystem, "name": name}, "version": version}
+                for ecosystem, name, version in chunk
+            ]
+            body = self._request("POST", "/v1/querybatch", json={"queries": queries})
+            results = body.get("results")
+            if not isinstance(results, list) or len(results) != len(chunk):
+                raise VulnerabilityDatabaseError("unexpected answer")
+            for key, result in zip(chunk, results, strict=True):
+                ids = [
+                    (str(item.get("id")), str(item.get("modified")))
+                    for item in (result or {}).get("vulns") or []
+                    if _ID.match(str(item.get("id")))
+                ]
+                if ids:
+                    found[key] = ids
+        wanted = list(dict.fromkeys(item for ids in found.values() for item in ids))
+        if len(wanted) > MAX_DETAILS:
+            raise VulnerabilityDatabaseError("too many results")
+        with ThreadPoolExecutor(max_workers=DETAIL_THREADS) as pool:
+            answers = pool.map(lambda item: self._record(item, deadline), wanted)
+            records = dict(zip(wanted, answers, strict=True))
+        return {
+            key: _merge_aliases(
+                [
+                    item
+                    for name in ids
+                    if (item := _vulnerability(records[name], unique[key])) is not None
+                ]
+            )
+            for key, ids in found.items()
+        }
+
+
+def _advice(package: PackageRef, target: str | None, total: int, open_ended: int) -> str:
+    if target is None:
+        return (
+            f"No repaired version of {package.name} is published yet. Replace the package, or "
+            "check whether you use the affected part."
+        )
+    text = f"Upgrade {package.name} to {target} or later."
+    if open_ended:
+        text += f" {open_ended} of the {total} problems have no repaired version yet."
+    return text
+
+
+def _public_name(item: Vulnerability) -> str:
+    return next((name for name in sorted(item.aliases) if name.startswith("CVE-")), item.id)
+
+
+def find_vulnerable_packages(
+    packages: list[PackageRef], lookup: VulnerabilityLookup
+) -> list[Finding]:
+    """One finding per package and version of a file, with all its problems."""
+    if not packages:
+        return []
+    results = lookup.lookup(packages)
+    findings = []
+    for package in packages:
+        items = results.get(package.key) or []
+        if not items:
+            continue
+        severity = min(
+            (item.severity or Severity.MEDIUM for item in items), key=SEVERITY_ORDER.__getitem__
+        )
+        repaired = [item.fixed for item in items if item.fixed]
+        target = max(repaired, key=version_key, default=None)
+        count = len(items)
+        finding = build_finding(
+            PACKAGE_RULE,
+            package.path,
+            package.line,
+            1,
+            f"{package.name} {package.version}",
+            confidence=PACKAGE_RULE.confidence if package.exact else 60,
+            end_line=package.line,
+        )
+        finding.severity = severity
+        finding.title = (
+            f"{package.name} {package.version} has "
+            f"{count} known {'vulnerability' if count == 1 else 'vulnerabilities'}"
+        )[:200]
+        finding.remediation = _advice(package, target, count, count - len(repaired))
+        ranked = sorted(
+            items, key=lambda item: (SEVERITY_ORDER[item.severity or Severity.MEDIUM], item.id)
+        )
+        finding.details = {
+            "package": package.name,
+            "ecosystem": package.ecosystem,
+            "version": package.version,
+            "fixed_version": target if len(repaired) == count else None,
+            "advisories": [
+                {
+                    "id": item.id,
+                    "name": _public_name(item),
+                    "summary": item.summary,
+                    "severity": (item.severity or Severity.MEDIUM).value,
+                }
+                for item in ranked[:25]
+            ],
+        }
+        findings.append(finding)
     return findings
 
 
-def dependency_rules() -> tuple[Rule, ...]:
-    return tuple(advisory.rule for advisory in ADVISORIES)
+__all__ = [
+    "NPM",
+    "PACKAGE_RULE",
+    "PYPI",
+    "OsvClient",
+    "Vulnerability",
+    "VulnerabilityDatabaseError",
+    "VulnerabilityLookup",
+    "find_vulnerable_packages",
+    "version_key",
+]

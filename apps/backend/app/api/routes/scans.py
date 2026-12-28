@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends, Query, Response, status
 from app.api.deps import RunnerDep, SessionDep, SettingsDep, UserDep
 from app.db.models import Scan
 from app.schemas import (
+    DismissRequest,
     FindingPage,
     ScanComparisonOut,
     ScanDetail,
@@ -18,8 +19,11 @@ from app.schemas import (
     ScanSummary,
 )
 from app.services.comparisons import ComparisonService
+from app.services.dismissals import DismissalService
 from app.services.reports import render_report
 from app.services.scans import ScanService
+
+FindingFilter = Literal["all", "urgent", "critical", "high", "medium", "low", "info", "ignored"]
 
 router = APIRouter(prefix="/scans", tags=["scans"])
 
@@ -124,7 +128,7 @@ def get_scan_summary(scan_id: str, service: ServiceDep) -> Scan:
 def list_findings(
     scan_id: str,
     service: ServiceDep,
-    severity: Literal["all", "urgent", "critical", "high", "medium", "low", "info"] = "all",
+    severity: FindingFilter = "all",
     q: str = Query(default="", max_length=200),
     fingerprint: str | None = Query(default=None, max_length=32),
     limit: int = Query(default=50, ge=1, le=200),
@@ -134,6 +138,25 @@ def list_findings(
         scan_id, severity=severity, query=q, fingerprint=fingerprint, limit=limit, offset=offset
     )
     return FindingPage.model_validate({"items": rows, "total": total}, from_attributes=True)
+
+
+@router.post("/{scan_id}/findings/{fingerprint}/dismiss", response_model=ScanSummary)
+def dismiss_finding(
+    scan_id: str,
+    fingerprint: str,
+    payload: DismissRequest,
+    session: SessionDep,
+    service: ServiceDep,
+) -> Scan:
+    """Mark a finding as no problem, in this and every later scan of the project."""
+    return DismissalService(session, service).dismiss(scan_id, fingerprint, payload.reason)
+
+
+@router.delete("/{scan_id}/findings/{fingerprint}/dismiss", response_model=ScanSummary)
+def restore_finding(
+    scan_id: str, fingerprint: str, session: SessionDep, service: ServiceDep
+) -> Scan:
+    return DismissalService(session, service).restore(scan_id, fingerprint)
 
 
 @router.get("/{scan_id}", response_model=ScanDetail)

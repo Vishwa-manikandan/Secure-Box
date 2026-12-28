@@ -18,14 +18,21 @@ from app.core.config import Settings, get_settings
 from app.core.errors import AppError, error_body
 from app.core.logging import configure_logging
 from app.db.session import Database
+from app.scanners.dependencies import OsvClient, VulnerabilityLookup
 from app.services.accounts import LoginThrottle
+from app.services.mailer import Mailer, open_mailer
 from app.services.scan_runner import ScanRunner
 from app.services.user_sheet import UserSheetSync, open_sheet, user_rows
 
 logger = logging.getLogger("securebox.api")
 
 
-def create_app(settings: Settings | None = None) -> FastAPI:
+def create_app(
+    settings: Settings | None = None,
+    *,
+    vulnerabilities: VulnerabilityLookup | None = None,
+    mailer: Mailer | None = None,
+) -> FastAPI:
     settings = settings or get_settings()
     configure_logging(settings.log_level)
 
@@ -38,9 +45,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         else:
             database.require_current_schema()
         app.state.db = database
-        runner = ScanRunner(database, settings)
+        osv = None
+        if vulnerabilities is None and settings.package_check_enabled:
+            osv = OsvClient(settings.osv_api_base)
+        runner = ScanRunner(database, settings, vulnerabilities=vulnerabilities or osv)
         runner.recover_interrupted()
         app.state.scan_runner = runner
+        app.state.mailer = mailer or open_mailer(settings)
         app.state.login_throttle = LoginThrottle(
             settings.login_max_failures, settings.login_window_seconds
         )
@@ -63,6 +74,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             if sheet_sync is not None:
                 sheet_sync.shutdown()
             runner.shutdown()
+            if osv is not None:
+                osv.close()
+            if app.state.mailer is not None:
+                app.state.mailer.close()
             database.dispose()
 
     app = FastAPI(

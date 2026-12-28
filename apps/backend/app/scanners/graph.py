@@ -1,8 +1,8 @@
 """LangGraph orchestration for a repository scan.
 
-The graph is deterministic and offline: it discovers files, runs every analyzer
-over each file exactly once, then finalises the report. LLM review is
-intentionally not wired in this phase; no node pretends to use a model.
+It discovers files, runs every analyzer over each file exactly once, looks up the
+packages in the vulnerability database, then finalises the report. The package
+lookup is the only step that uses the network, and no step uses a model.
 
 Cancellation is cooperative: the worker checks ``should_cancel`` between files
 and returns the findings collected so far.
@@ -19,8 +19,13 @@ from typing import Any, TypedDict
 from langgraph.graph import END, START, StateGraph
 
 from app.scanners.confidential import scan_file_sensitivity, scan_for_confidential
-from app.scanners.dependencies import scan_for_dependencies
+from app.scanners.dependencies import (
+    VulnerabilityDatabaseError,
+    VulnerabilityLookup,
+    find_vulnerable_packages,
+)
 from app.scanners.discovery import discover_files
+from app.scanners.packages import PackageFile, read_packages, without_locked_manifests
 from app.scanners.patterns import scan_for_patterns
 from app.scanners.secrets import scan_for_secrets
 from app.scanners.types import Coverage, FileEntry, Finding, ScanOptions, ScanOutcome
@@ -38,6 +43,8 @@ class ScanState(TypedDict, total=False):
     coverage: Coverage
     files: list[FileEntry]
     findings: list[Finding]
+    package_files: list[tuple[str, PackageFile]]
+    vulnerabilities: VulnerabilityLookup | None
     notes: list[str]
     cancelled: bool
     should_cancel: Callable[[], bool] | None
@@ -88,6 +95,7 @@ def _analyze(state: ScanState) -> dict[str, object]:
     coverage = state["coverage"]
     findings: list[Finding] = []
     notes: list[str] = []
+    package_files: list[tuple[str, PackageFile]] = []
     files = state["files"]
     should_cancel = state.get("should_cancel")
     on_progress = state.get("on_progress")
@@ -121,11 +129,18 @@ def _analyze(state: ScanState) -> dict[str, object]:
         coverage.files_scanned += 1
         coverage.bytes_scanned += entry.size
 
+        packages = read_packages(entry.relative, text)
+        if packages is not None:
+            package_files.append((entry.relative, packages))
+        if entry.size > state["options"].max_file_bytes:
+            # Only lockfiles may be this large. Their packages are all that matters.
+            notes.append(f"{entry.relative} is large, so only its packages were checked.")
+            continue
+
         file_findings = scan_file_sensitivity(entry.relative)
         file_findings.extend(scan_for_secrets(entry.relative, text))
         file_findings.extend(scan_for_patterns(entry.relative, text))
         file_findings.extend(scan_for_confidential(entry.relative, text))
-        file_findings.extend(scan_for_dependencies(entry.relative, text))
         if len(file_findings) > MAX_FINDINGS_PER_FILE:
             notes.append(f"{entry.relative}: findings truncated to {MAX_FINDINGS_PER_FILE}.")
             file_findings = file_findings[:MAX_FINDINGS_PER_FILE]
@@ -139,7 +154,50 @@ def _analyze(state: ScanState) -> dict[str, object]:
     if coverage.files_scanned == 0 and not cancelled:
         coverage.note("No readable text files were analysed.")
 
-    return {"findings": findings, "notes": notes, "cancelled": cancelled}
+    return {
+        "findings": findings,
+        "notes": notes,
+        "cancelled": cancelled,
+        "package_files": package_files,
+    }
+
+
+def _check_packages(state: ScanState) -> dict[str, object]:
+    """Look up every package version. Says so when that was not possible."""
+    notes = state["notes"]
+    package_files = state["package_files"]
+    if state.get("cancelled") or not package_files:
+        return {}
+    for path, content in package_files:
+        if content.unpinned < 0:
+            notes.append(f"{path} could not be read as a package list, so it was not checked.")
+    used = without_locked_manifests(package_files)
+    packages = [package for content in used for package in content.packages]
+    unpinned = sum(max(0, content.unpinned) for content in used)
+    if unpinned:
+        notes.append(
+            f"{unpinned} package entries name no exact version, so they were not checked. "
+            "Add a lockfile to check them."
+        )
+    lookup = state.get("vulnerabilities")
+    if not packages:
+        return {"notes": notes}
+    if lookup is None:
+        notes.append(f"{len(packages)} packages were not checked: the package check is turned off.")
+        return {"notes": notes}
+    try:
+        found = find_vulnerable_packages(packages, lookup)
+    except VulnerabilityDatabaseError as exc:
+        logger.warning("scan.packages_unavailable", extra={"context": {"reason": str(exc)}})
+        notes.append(
+            f"{len(packages)} packages were not checked: the vulnerability database could not "
+            "be reached. Scan again later."
+        )
+        return {"notes": notes}
+    count = len(packages)
+    what = "1 package was" if count == 1 else f"{count:,} packages were"
+    notes.append(f"{what} checked against the OSV vulnerability database.")
+    return {"findings": [*state["findings"], *found], "notes": notes}
 
 
 def _finalize(state: ScanState) -> dict[str, object]:
@@ -147,9 +205,10 @@ def _finalize(state: ScanState) -> dict[str, object]:
     coverage = state["coverage"]
     findings = state["findings"]
 
-    deduped: dict[tuple[str, str, int, int], Finding] = {}
+    deduped: dict[tuple[str, str, int, int, str], Finding] = {}
     for finding in findings:
-        deduped.setdefault((finding.rule_id, finding.path, finding.line, finding.column), finding)
+        key = (finding.rule_id, finding.path, finding.line, finding.column, finding.fingerprint)
+        deduped.setdefault(key, finding)
     ordered = sorted(deduped.values(), key=Finding.sort_key)
 
     if len(ordered) > options.max_findings:
@@ -177,10 +236,12 @@ def build_scan_graph() -> Any:
     graph = StateGraph(ScanState)
     graph.add_node("discover", _discover)
     graph.add_node("analyze", _analyze)
+    graph.add_node("packages", _check_packages)
     graph.add_node("finalize", _finalize)
     graph.add_edge(START, "discover")
     graph.add_edge("discover", "analyze")
-    graph.add_edge("analyze", "finalize")
+    graph.add_edge("analyze", "packages")
+    graph.add_edge("packages", "finalize")
     graph.add_edge("finalize", END)
     return graph.compile()
 
@@ -192,6 +253,7 @@ def execute_scan(
     root: Path,
     options: ScanOptions,
     *,
+    vulnerabilities: VulnerabilityLookup | None = None,
     should_cancel: Callable[[], bool] | None = None,
     on_progress: Callable[[int, int], None] | None = None,
 ) -> ScanOutcome:
@@ -201,6 +263,8 @@ def execute_scan(
         "deadline": time.monotonic() + options.max_scan_seconds,
         "findings": [],
         "notes": [],
+        "package_files": [],
+        "vulnerabilities": vulnerabilities,
         "coverage": Coverage(),
         "cancelled": False,
         "should_cancel": should_cancel,

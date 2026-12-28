@@ -192,15 +192,13 @@ def test_detection_engines_report_confidence_and_locations(
     body = create_scan(client, repo)
 
     rules = {finding["rule_id"] for finding in body["findings"]}
-    assert "DEP-PYYAML-5-4" in rules
-    assert "DEP-LODASH-4-17-21" in rules
     assert "CONF-CREDIT-CARD" in rules
     assert "CONF-US-SSN" in rules
     assert "CONF-IBAN" in rules
     assert "CONF-CONNECTION-STRING" in rules
     assert "CONF-FILE-PRIVATE-KEY" in rules
-    # Pinned and fixed versions must stay quiet.
-    assert "DEP-REQUESTS-2-31-0" not in rules
+    # The package check is off in tests. The report must say so.
+    assert any("were not checked" in note for note in body["coverage"]["notes"])
 
     for finding in body["findings"]:
         assert 0 <= finding["confidence"] <= 100
