@@ -2,41 +2,110 @@ name: CI
 
 on:
   push:
-    branches: [ main ]
+    branches: [main]
   pull_request:
-    branches: [ main ]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
-  backend-tests:
+  backend:
+    name: Backend (lint, types, tests)
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/backend
     steps:
       - uses: actions/checkout@v4
-      - name: Set up Python
-        uses: actions/setup-python@v5
+      - uses: actions/setup-python@v5
         with:
-          python-version: '3.11'
-      - name: Install dependencies
-        run: |
-          cd backend
-          pip install -r requirements.txt
-      - name: Run tests
-        run: |
-          cd backend
-          pytest
-
-  frontend-lint:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: Set up Node
-        uses: actions/setup-node@v4
-        with:
-          node-version: '20'
-      - name: Install dependencies
-        run: |
-          cd frontend
-          npm install
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: apps/backend/pyproject.toml
+      - name: Install
+        run: pip install -e ".[dev]"
+      - name: Format check
+        run: ruff format --check .
       - name: Lint
+        run: ruff check .
+      - name: Type check
+        run: mypy
+      - name: Tests
+        run: pytest -q --cov=app --cov-report=term-missing
+
+  frontend:
+    name: Frontend (lint, types, build)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.2.x"
+      - name: Install
+        run: bun install --frozen-lockfile
+      - name: Type check
+        run: bun run typecheck
+      - name: Lint
+        run: bun run lint
+      - name: Build
+        run: bun run build
+
+  docker:
+    name: Docker (build and start)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Start the production setup on localhost
         run: |
-          cd frontend
-          npm run lint
+          sh infra/new-env.sh localhost ci@example.com
+          docker compose -f docker-compose.prod.yml --env-file .env.production up -d --build --wait
+      - name: Open the sign-in page over HTTPS
+        run: |
+          curl -fsSk --retry 10 --retry-delay 2 --retry-all-errors https://localhost/login | grep -q "Welcome back"
+          curl -fsSk https://localhost/api/securebox/auth/options | grep -q '"registration_enabled":true'
+      - name: Logs
+        if: failure()
+        run: docker compose -f docker-compose.prod.yml --env-file .env.production logs
+
+  e2e:
+    name: End-to-end (Playwright)
+    runs-on: ubuntu-latest
+    needs: [backend, frontend]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: apps/backend/pyproject.toml
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.2.x"
+      - name: Install backend
+        working-directory: apps/backend
+        run: pip install -e ".[dev]"
+      - name: Install frontend
+        working-directory: apps/frontend
+        run: bun install --frozen-lockfile
+      - name: Install Playwright browser
+        working-directory: apps/frontend
+        run: bunx playwright install --with-deps chromium
+      - name: Run end-to-end tests
+        working-directory: apps/frontend
+        env:
+          SECUREBOX_E2E_PYTHON: python
+        run: bun run test:e2e
+      - name: Upload Playwright report
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: apps/frontend/playwright-report
+          retention-days: 7
