@@ -1,5 +1,7 @@
 # Securebox
 
+![Securebox — Read repository files → Flag an exposed key → Review the proposed edit](docs/motion/workflow.svg)
+
 Securebox reads your code, shows what is unsafe, and helps you fix it. People sign up, add a
 GitHub repository or a ZIP file, and get a private report with leaked secrets, risky code,
 personal data and packages with known vulnerabilities. Securebox never runs the code that it reads.
